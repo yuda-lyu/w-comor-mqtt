@@ -8,8 +8,27 @@ A websocket communicator in nodejs and browser. Mapping functions from nodejs to
 [![npm download](https://img.shields.io/npm/dm/w-comor-mqtt.svg)](https://npmjs.org/package/w-comor-mqtt) 
 [![jsdelivr download](https://img.shields.io/jsdelivr/npm/hm/w-comor-mqtt.svg)](https://www.jsdelivr.com/package/npm/w-comor-mqtt)
 
-## Documentation
-To view documentation or get support, visit [docs](https://yuda-lyu.github.io/w-comor-mqtt/global.html).
+## 定位
+以MQTT溝通前後端並映射函數之RPC套件
+
+## 何時用 / 不適用
+- 適用:要以MQTT讓使用端像呼叫本地函數一樣呼叫Node.js伺服端函數(輸入為單一物件);伺服端內建broker(aedes),Node.js使用端連`port`,瀏覽器連`portWeb`(MQTT over WebSocket)
+- 適用:呼叫失敗須依`err.code`分辨原因(伺服端函數拒絕、斷線、已關閉、輸入無法序列化;無此函數或驗證不通過則為resolve `{ err }`)
+- 適用:要由程式停止伺服端(`close()`)與使用端(`client.close()`)
+- 不適用:同一伺服端上之使用端彼此不互信(例如不同權限之使用者共用)
+- 不適用:接既有之外部MQTT broker,或做一般之MQTT發佈與訂閱(本套件只做函數呼叫)
+- 不適用:大檔切片上傳與串流下載,請用`w-converhp`
+- 不適用:使用端要接收伺服端廣播,請用`w-converws`或`w-conversi`
+
+## API 一覽
+<!-- wpt:api:start -->
+
+| 名稱 | 參數 | 說明 |
+| --- | --- | --- |
+| WComorMqttClient | opt, [opt.url], [opt.token], opt.open, opt.close, opt.error, opt.reconn | 建立MQTT使用者(Node.js與Browser)端物件 |
+| WComorMqttServer | opt, [opt.port], [opt.portWeb], opt.authenticate, [opt.funcs] | 建立MQTT伺服器 |
+
+<!-- wpt:api:end -->
 
 ## Parts
 `w-comor-mqtt` includes 2 parts: 
@@ -256,6 +275,34 @@ new WComorMqttClient(opt)
     })
 ```
 
+## 用法
+
+伺服端與Node.js使用端寫在同一支程式(由`srv.mjs`與`scla.mjs`精簡而成),存成`.mjs`執行:
+
+```alias
+import WComorMqttServer from 'w-comor-mqtt/dist/w-comor-mqtt-server.umd.js'
+import WComorMqttClient from 'w-comor-mqtt/dist/w-comor-mqtt-client.umd.js'
+
+//伺服端: port供Node.js使用端, portWeb供瀏覽器使用端
+let srv = await new WComorMqttServer({
+    port: 8080,
+    portWeb: 8090,
+    funcs: {
+        add: async ({ p1, p2 }) => p1 + p2,
+    },
+})
+
+//使用端, 保留client之參考才可關閉
+let client = new WComorMqttClient({ url: 'mqtt://localhost:8080' })
+let wo = await client
+console.log(await wo.add({ p1: 1, p2: 2 }))
+// => 3
+
+//關閉
+await client.close()
+await srv.close()
+```
+
 ## Upgrade notes: aedes 1.x and mqtt 5.16
 
 The broker is now built on `aedes` 1.2.x (it fixes the remote DoS and resource exhaustion advisories GHSA-xxqp-5qx8-gj5q, GHSA-52qw-whmv-87c5, GHSA-5jvp-3p2v-5qgf and GHSA-p8r9-qf8w-p73r, which 0.x never received) and the client on `mqtt` 5.16.x.
@@ -309,3 +356,6 @@ await client.close() //stop reconnecting, end the connection, reject waiting cal
 * After `close()` the `open`, `close`, `error` and `reconn` callbacks are not called again, so closing on purpose does not trigger `opt.close`.
 * Without `close()`, the client reconnects every 5 seconds after a disconnect until the process ends (unchanged).
 * If the client has not connected yet (for example the token was refused), the Promise stays pending after `close()`; it is not rejected.
+
+## Documentation
+To view documentation or get support, visit [docs](https://yuda-lyu.github.io/w-comor-mqtt/global.html).
