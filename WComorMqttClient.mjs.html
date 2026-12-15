@@ -53,22 +53,35 @@ import keys from 'lodash-es/keys.js'
 import genPm from 'wsemi/src/genPm.mjs'
 import genID from 'wsemi/src/genID.mjs'
 import evem from 'wsemi/src/evem.mjs'
+import getOptReader from 'wsemi/src/getOptReader.mjs'
 import j2o from 'wsemi/src/j2o.mjs'
+import o2j from 'wsemi/src/o2j.mjs'
+import isarr from 'wsemi/src/isarr.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
+import isestr from 'wsemi/src/isestr.mjs'
 import arrHas from 'wsemi/src/arrHas.mjs'
 
 
 /**
  * 建立MQTT使用者(Node.js與Browser)端物件
  *
+ * 給定opt於建立時讀取一次且不寫回(opt為一般物件，各鍵無效者取預設)。呼叫伺服器端函數之Promise於下列情形reject，錯誤物件之code供程式判斷:
+ * 'W_COMOR_INVALID_INPUT': 輸入無法序列化(如BigInt、循環參照)，或送出時拋錯，不送出，訊息為固定詞彙；
+ * 'W_COMOR_DISCONNECTED': 使用者端斷線期間之呼叫(不排隊，立即失敗)，或已送出而等待回覆時連線中斷，訊息不含原生錯誤之訊息；
+ * 'W_COMOR_CLOSED': 已close；
+ * 'W_COMOR_REMOTE_ERROR': 伺服器端函數reject或拋錯，錯誤訊息為伺服器端回傳之err，伺服器端之錯誤名稱與code分別為remoteName與remoteCode。
+ * 伺服器端回傳之函數名稱清單須為陣列，非陣列者不採用，陣列內非字串或空字串之元素略過。
+ *
  * @param {Object} opt 輸入設定參數物件
- * @param {String} [opt.url='mqtt://localhost:8080'] 輸入MQTT伺服器網址，預設為'mqtt://localhost:8080'，若由瀏覽器Browser連線，則需連MQTT WebSocket伺服器
- * @param {String} [opt.token='*'] 輸入使用者認證用token，預設為'*'
+ * @param {String} [opt.url='mqtt://localhost:8080'] 輸入MQTT伺服器網址，須為非空字串，預設為'mqtt://localhost:8080'，若由瀏覽器Browser連線，則需連MQTT WebSocket伺服器
+ * @param {String} [opt.token='*'] 輸入使用者認證用token，須為非空字串，預設為'*'
  * @param {Function} opt.open 輸入監聽open函數
  * @param {Function} opt.close 輸入監聽close函數
  * @param {Function} opt.error 輸入監聽error函數
  * @param {Function} opt.reconn 輸入監聽reconn函數
- * @returns {Promise} 回傳Promise，resolve為映射伺服器端可用函數之物件，各函數輸入皆為單一物件，各函數回傳皆為Promise，用resolve與reject處理回傳結果。呼叫之reject之err為Error物件，err.code可辨識原因：伺服器端函數拒絕或拋錯時為'W_COMOR_REMOTE_ERROR'(err.message為其訊息，另有err.remoteName、err.remoteCode)，使用者端斷線期間呼叫或等待回覆時斷線為'W_COMOR_DISCONNECTED'(不排隊，立即失敗)，已close為'W_COMOR_CLOSED'，輸入無法序列化為'W_COMOR_INVALID_INPUT'。此Promise另帶close函數(async)，呼叫後停止重連、使等待回覆之呼叫以'W_COMOR_CLOSED'失敗、結束全部連線，重複呼叫僅關閉一次，close後不再觸發open/close/error/reconn回調；請先保留此Promise之參考再接.then
+ * @param {Boolean} [opt.debug=false] 輸入是否於opt出現非預期輸入時輸出警告，須恰為true才生效，預設false
+ * @param {Function} [opt.funLog] 輸入警告輸出函數，格式為(msg, { fn, reason, key })=>{}，未給則用console.warn
+ * @returns {Promise} 回傳Promise，resolve為映射伺服器端可用函數之物件，各函數輸入皆為單一物件，各函數回傳皆為Promise，用resolve與reject處理回傳結果。呼叫之reject之err為Error物件，err.code可辨識原因，見上。此Promise另帶close函數(async)，呼叫後停止重連、使等待回覆之呼叫以'W_COMOR_CLOSED'失敗、結束全部連線，重複呼叫僅關閉一次，close後不再觸發open/close/error/reconn回調；請先保留此Promise之參考再接.then
  * @example
  *
  * import WComorMqttClient from 'w-comor-mqtt/dist/w-comor-mqtt-client.umd.js'
@@ -155,6 +168,16 @@ function WComorMqttClient(opt) {
     let pendings = new Map() //已送出而等待回覆之呼叫, key為呼叫_id, value為{ idc, reject }
 
 
+    //rd, opt於建立時讀取一次, 不寫回呼叫端之opt
+    let rd = getOptReader('w-comor-mqtt WComorMqttClient', opt)
+    let url = rd('url', 'mqtt://localhost:8080', isestr, 'a non-empty string', 'mqtt://localhost:8080')
+    let token = rd('token', '*', isestr, 'a non-empty string', '*')
+    let fOpen = rd('open', null, isfun, 'a function', 'none')
+    let fClose = rd('close', null, isfun, 'a function', 'none')
+    let fError = rd('error', null, isfun, 'a function', 'none')
+    let fReconn = rd('reconn', null, isfun, 'a function', 'none')
+
+
     //ev
     let ev = evem()
 
@@ -189,15 +212,6 @@ function WComorMqttClient(opt) {
         id = idc //複寫至全域client id
 
 
-        //default
-        if (!opt.url) {
-            opt.url = 'mqtt://localhost:8080'
-        }
-        if (!opt.token) {
-            opt.token = '*'
-        }
-
-
         //topicUQid, 代表使用者唯一身份
         let topicUQid = 'topic|' + genID()
 
@@ -205,8 +219,8 @@ function WComorMqttClient(opt) {
         //create
         let client = null
         try {
-            client = mqtt.connect(opt.url, {
-                username: opt.token, //用username傳使用者token供伺服器驗證
+            client = mqtt.connect(url, {
+                username: token, //用username傳使用者token供伺服器驗證
                 //password: topicUQid, //用password傳輸topicUQid
                 // keepalive: 1,
                 // clean: false,
@@ -267,8 +281,8 @@ function WComorMqttClient(opt) {
             //check
             if (id === idc) {
 
-                if (isfun(opt.open)) {
-                    opt.open()
+                if (isfun(fOpen)) {
+                    fOpen()
                 }
 
                 //subscribe
@@ -276,6 +290,10 @@ function WComorMqttClient(opt) {
                     .then(function() {
                         // console.log('subscribe then', topicUQid)
                         return execFunction('getFuncs', null)
+                    })
+                    .then(function(output) {
+                        //只採用本次getFuncs呼叫之回覆(以_id配對), 一般呼叫之回傳值即使形狀相同亦不被當作函數清單
+                        bindFuncs(output)
                     })
                     .catch(function(err) {
                         // console.log('subscribe catch', err)
@@ -285,8 +303,8 @@ function WComorMqttClient(opt) {
                             return
                         }
 
-                        if (isfun(opt.error)) {
-                            opt.error(err)
+                        if (isfun(fError)) {
+                            fError(err)
                         }
                     })
 
@@ -303,15 +321,15 @@ function WComorMqttClient(opt) {
 
 
         //publish, 發佈失敗(含連線中斷)時以cb回報錯誤
-        function publish(topicUQid, data, cb) {
+        function publish(topicUQid, payload, cb) {
             // console.log('publish', topicUQid)
             let optt = {
                 qos: 2, // 0, 1, or 2
                 retain: false //false不保留，true則將此訊息保留，除了發送給當前訂閱者之外，當有新訂閱者時，則將最後為1的訊息發給該新訂閱者
             }
             // console.log('client.connected', client.connected)
-            // console.log('client.publish', topicUQid, data)
-            client.publish(topicUQid, JSON.stringify(data), optt, cb)
+            // console.log('client.publish', topicUQid, payload)
+            client.publish(topicUQid, payload, optt, cb)
         }
 
 
@@ -336,10 +354,17 @@ function WComorMqttClient(opt) {
 
             //msg
             let msg = {
-                token: opt.token,
+                token,
                 _id,
                 func,
                 input,
+            }
+
+            //payload, 輸入無法序列化(如BigInt、循環參照)時不送出並以INVALID_INPUT拒絕, 訊息為固定詞彙
+            let payload = o2j(msg)
+            if (payload === '') {
+                pmm.reject(genErr('W_COMOR_INVALID_INPUT', 'can not serialize input'))
+                return pmm
             }
 
             //fail, 結束此次呼叫並以err reject
@@ -381,18 +406,59 @@ function WComorMqttClient(opt) {
 
             //publish
             try {
-                publish(topicUQid, msg, function(err) {
+                publish(topicUQid, payload, function(err) {
                     if (err &amp;&amp; pendings.has(_id)) {
-                        fail(genErr('W_COMOR_DISCONNECTED', `can not send: ${func}, ${err.message}`))
+                        fail(genErr('W_COMOR_DISCONNECTED', `can not send: ${func}`))
                     }
                 })
             }
             catch (err) {
-                //input無法序列化(如BigInt、循環參照)
-                fail(genErr('W_COMOR_INVALID_INPUT', `can not send: ${func}, ${err.message}`))
+                //送出時拋錯
+                fail(genErr('W_COMOR_INVALID_INPUT', `can not send: ${func}`))
             }
 
             return pmm
+        }
+
+
+        //bindFuncs, 以伺服器回傳之函數清單綁定函數於woc並resolve; 清單須為陣列, 元素須為非空字串(其餘略過)
+        function bindFuncs(output) {
+
+            //check, 已呼叫close則不再綁定
+            if (closed) {
+                return
+            }
+
+            //check, 函數名稱清單須為陣列
+            if (!(get(output, 'sys') === 'sys' &amp;&amp; isarr(get(output, 'funcs')))) {
+                return
+            }
+
+            //funcs
+            let funcs = output['funcs']
+
+            //bind funcs
+            for (let i = 0; i &lt; funcs.length; i++) {
+
+                //func
+                let func = funcs[i]
+
+                //check, 函數名稱須為非空字串
+                if (!isestr(func)) {
+                    continue
+                }
+
+                //add func
+                let f = function(input) {
+                    return execFunction(func, input)
+                }
+                set(woc, func, f)
+
+            }
+
+            //resolve
+            pmc.resolve(woc)
+
         }
 
 
@@ -415,31 +481,6 @@ function WComorMqttClient(opt) {
                 //data
                 let data = j2o(cm)
                 // console.log('data', data)
-
-                //get sys funcs
-                if (get(data, 'output.sys') === 'sys' &amp;&amp; get(data, 'output.funcs')) {
-
-                    //funcs
-                    let funcs = data['output']['funcs']
-
-                    //bind funcs
-                    for (let i = 0; i &lt; funcs.length; i++) {
-
-                        //func
-                        let func = funcs[i]
-
-                        //add func
-                        let f = function(input) {
-                            return execFunction(func, input)
-                        }
-                        set(woc, func, f)
-
-                    }
-
-                    //resolve
-                    pmc.resolve(woc)
-
-                }
 
                 //get result, output可能為0, false, ''或null, 須以是否為undefined判斷
                 if (get(data, '_id') &amp;&amp; get(data, 'output') !== undefined) {
@@ -497,8 +538,8 @@ function WComorMqttClient(opt) {
                 return
             }
 
-            if (isfun(opt.close)) {
-                opt.close()
+            if (isfun(fClose)) {
+                fClose()
             }
 
             //reconn
@@ -516,8 +557,8 @@ function WComorMqttClient(opt) {
                 return
             }
 
-            if (isfun(opt.error)) {
-                opt.error(err)
+            if (isfun(fError)) {
+                fError(err)
             }
 
         })
@@ -602,8 +643,8 @@ function WComorMqttClient(opt) {
                 return
             }
 
-            if (isfun(opt.reconn)) {
-                opt.reconn()
+            if (isfun(fReconn)) {
+                fReconn()
             }
             core()
         }, 5000)
@@ -667,7 +708,7 @@ export default WComorMqttClient
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sun Dec 13 2026 15:08:57 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Tue Dec 15 2026 09:34:25 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>
