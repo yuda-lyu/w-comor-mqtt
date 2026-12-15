@@ -1,3 +1,5 @@
+import assert from 'assert'
+import net from 'net'
 import WComorMqttServer from '../../src/WComorMqttServer.mjs'
 import WComorMqttClient from '../../src/WComorMqttClient.mjs'
 
@@ -140,6 +142,69 @@ export async function startServer(port, extra = {}) {
         ...rest,
     })
     return { srv, log }
+}
+
+
+/**
+ * 取得n個可用之port: 逐一以listen(0)由作業系統配發, 取得後關閉再回傳(夾具用, 不寫死, 見skill: 測試內部之夾具伺服器首選listen(0))
+ * 各port於取得時同時被占用(取完才一併關閉), 故回傳之n個port互不相同
+ */
+export async function getFreePorts(n = 2) {
+    let servers = []
+    let ports = []
+    for (let i = 0; i < n; i++) {
+        let s = net.createServer()
+        await new Promise(function(resolve, reject) {
+            s.once('error', reject)
+            s.listen(0, '127.0.0.1', resolve)
+        })
+        servers.push(s)
+        ports.push(s.address().port)
+    }
+    await Promise.all(servers.map(function(s) {
+        return new Promise(function(resolve) {
+            s.close(resolve)
+        })
+    }))
+    return ports
+}
+
+
+/**
+ * 斷言建構伺服器之Promise被reject且訊息為message: fn為建立伺服器之函數(回傳Promise)
+ * 建構不得同步拋錯(須以回傳之Promise reject回應); 若伺服器竟然啟動成功則先關閉再判失敗(避免失敗時殘留之伺服器使行程不結束)
+ */
+export async function expectRejects(fn, message) {
+    let pm = null
+    try {
+        pm = fn()
+    }
+    catch (err) {
+        assert.fail(`constructor must not throw synchronously: ${err && err.message}`)
+    }
+    let r = await pm.then(function(srv) {
+        return { srv }
+    }, function(err) {
+        return { err }
+    })
+    if (r.srv) {
+        await r.srv.close()
+        assert.fail('expected rejection but the server started')
+    }
+    if (message !== undefined) {
+        assert.strictEqual(r.err.message, message)
+    }
+    return r.err
+}
+
+
+/**
+ * 以listen(0)取得之port啟動伺服器(port與portWeb皆不寫死), 回傳{ srv, log, port, portWeb }
+ */
+export async function startServerFree(extra = {}) {
+    let [port, portWeb] = await getFreePorts(2)
+    let r = await startServer(port, { portWeb, ...extra })
+    return { ...r, port, portWeb }
 }
 
 

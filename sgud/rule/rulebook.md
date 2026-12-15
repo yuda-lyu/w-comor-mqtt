@@ -29,7 +29,7 @@
 
 ### R04 網路輸入不得作為原型鏈上之名稱被查找或執行
 
-- 規則:(1)broker 層:clientId、topic 為與 Object.prototype 同名之字串(`__proto__`、`constructor` 等)時 broker 不崩潰,靠 aedes >= 1.1.3(GHSA-52qw-whmv-87c5),故 `package.json` 之 aedes 下限須 `>=1.2.0`;(2)應用層:函數名稱來自網路,只有 `opt.funcs` 之 own key 白名單(`keys(opt.funcs)` 經 `arrHas`)內者可執行,白名單外(含 Object.prototype 同名者)回 `{ err: 'can not find: <name>' }`.
+- 規則:(1)broker 層:clientId、topic 為與 Object.prototype 同名之字串(`__proto__`、`constructor` 等)時 broker 不崩潰,靠 aedes >= 1.1.3(GHSA-52qw-whmv-87c5),故 `package.json` 之 aedes 下限須 `>=1.2.0`;(2)應用層:函數名稱來自網路,只有 `opt.funcs` 之 own key 白名單(`keys(opt.funcs)` 經 `arrHas`)內者可執行,白名單外(含 Object.prototype 同名者)回 `{ err: 'can not find function' }`(固定詞彙,不含函數名稱,見 R16).
 - 盤點:Grep `arrHas(funcs`(站點全集 1 處,`execFunction`);`package.json` 之 aedes 範圍.
 - 判準:已套.
 - 測試:`api-protokeys`(12 個名稱各一案 + 函數名稱案 + 存活案).修前紅:對 aedes 0.51.0 執行同一探測,12/12 於 CONNECT 即 `TypeError: this.clients[client.id].close is not a function`(結果記於 `sgud/exp/experience.md`).
@@ -44,8 +44,8 @@
 
 ### R06 驗證
 
-- 規則:`opt.authenticate(token)` resolve(true) 通過、resolve(false) 拒絕;拒絕時 CONNACK 回 5,使用者端 `opt.error` 收到 `Connection refused: Not authorized`(code 5),不 `open`、不取得映射;server 不登錄該使用者端.mqtt 5.16:CONNACK 被拒一律關 socket,不再改寫呼叫端 options.
-- 判準:已套;`opt.authenticate` rejected/同步拋錯之處理見 `state.md` 已知缺口 1(未套).
+- 規則:`opt.authenticate(token)` resolve(true) 通過、resolve(false) 拒絕;拒絕時 CONNACK 回 5,使用者端 `opt.error` 收到 `Connection refused: Not authorized`(code 5),不 `open`、不取得映射;server 不登錄該使用者端.mqtt 5.16:CONNACK 被拒一律關 socket,不再改寫呼叫端 options.`authenticate` 同步拋錯或 reject 亦視為驗證失敗(CONNACK 與每則請求同一判斷),見 R15.
+- 判準:已套.
 - 測試:`api-auth`.
 
 ### R07 使用者端斷線重連
@@ -63,7 +63,7 @@
 
 ### R11 伺服器端函數之結果與錯誤的傳遞
 
-- 規則:(1)請求為物件且頂層無 `output` 鍵才處理;伺服器自己之回覆以「解析後頂層有 `output` 鍵」辨識(不以序列化字串含 `"output"` 比對);(2)函數 resolve 之值(含 `0`、`false`、`''`、`null`)原樣回傳,`undefined` 轉 `null`;(3)函數 reject/拋錯、`filterFuncs` reject:回覆 `{ output: { err, name?, code? }, reject: true }`,使用者端呼叫以 `Error` reject(`code === 'W_COMOR_REMOTE_ERROR'`,`message` 為訊息,`remoteName`、`remoteCode`),不含 stack;(4)結果無法序列化:回覆 `reject: true` 與 `can not serialize output`;(5)未知或不允許之函數:仍 resolve `{ err: 'can not find: <name>' }`(不加 reject 旗標);(6)函數 resolve 含 `err` 鍵之資料仍為 resolve.
+- 規則:(1)請求為物件且頂層無 `output` 鍵才處理;伺服器自己之回覆以「解析後頂層有 `output` 鍵」辨識(不以序列化字串含 `"output"` 比對);(2)函數 resolve 之值(含 `0`、`false`、`''`、`null`)原樣回傳,`undefined` 轉 `null`;(3)函數 reject/拋錯、`filterFuncs` reject:回覆 `{ output: { err, name?, code? }, reject: true }`,使用者端呼叫以 `Error` reject(`code === 'W_COMOR_REMOTE_ERROR'`,`message` 為訊息,`remoteName`、`remoteCode`),不含 stack;(4)結果無法序列化:回覆 `reject: true` 與 `can not serialize output`,含經 JSON 序列化會被省略者(函數、Symbol、`toJSON` 回傳 `undefined`),因省略後回覆缺 `output` 鍵,會被 `publish` 事件當作請求再處理且使用者端無從結束該次呼叫(`isOmitted`);(5)未知或不允許之函數:仍 resolve `{ err: 'can not find function' }`(固定詞彙,不加 reject 旗標,不含函數名稱);(6)函數 resolve 含 `err` 鍵之資料仍為 resolve;(7)使用者函數之錯誤訊息經 `maskDiagErr` 遮蔽憑證樣式後才傳送,見 R16.
 - 盤點:Grep `reject` 於兩個 src 檔;站點:server `packErr`、`execFunction` 之 catch、`publish()` 之序列化 catch;client `message` 之 `reject` 解析、`execFunction` 之 `r.reject`.
 - 判準:已套.
 - 測試:`api-reject`(11 案);變異 SM1–SM4、CM5、CM6 各自轉紅.
@@ -82,13 +82,44 @@
 - 判準:已套.
 - 測試:`api-clientclose`(5 案,重連計時器以 `node:test` 之 `mock.timers` 與對 `setTimeout`/`clearTimeout` 之 spy 驗證被取消,不以延時);變異 CM3、CM4、CM7 各自轉紅.
 
+## 二之一、安全與失效安全(2026-12-15 加入,對應 w-comor-socketio 與 w-comor-hapi 之同類規則)
+
+### R14 通道授權:使用者端只能訂閱字面通道,只能發布到自己訂閱之通道
+
+- 規則:(1)訂閱只准字面通道(`topic|`字首、其後非空、不含`+`與`#`),其餘各主題 SUBACK 回 128 且連線不中斷(`authorizeSubscribe` 回 `(null, null)`);核准者記入該連線自己之集合(`channels`:以 aedes 連線物件為鍵之 `WeakMap`,不以 `client.id` 為鍵,同 id 之後續連線不承接,連線物件回收即清除);(2)發布(含遺囑訊息)只准到該連線核准集合內之通道,其餘 `authorizePublish` 回錯(aedes 實測於此情形中斷該連線);遺囑訊息之 `client` 為 `null` 者一律拒絕;(3)送達前 `authorizeForward` 再以該連線核准集合檢查,涵蓋混合訂閱封包中被拒之主題與 `clean: false` 之殘留訂閱與離線佇列(aedes 對 `clean: false` 會把整個訂閱封包含被拒主題持久化,只有此道擋得住);(4)`clean: false` 由持久化還原之訂閱於 CONNACK 送出前執行,不核准,判準為 `client.connackSent === true`(不用 `client.connected`:`connected` 待離線佇列清空才為 true,其間使用者端實際送出之訂閱封包會被誤拒);(5)`publish` 事件以 `topic.startsWith('topic|')` 判定請求通道,不用 `indexOf`;(6)伺服器自己之回覆經 `aedes.publish`(無 client)發出,不經 `authorizePublish`;(7)取消訂閱(`unsubscribe` 事件)即自該連線之核准集合撤銷該通道,其後對該通道之發布被拒(核准以有效訂閱為依據);(8)保留訊息(`retain: true`)一律拒絕,即使發布到自己核准之通道(本套件之請求與回覆皆不保留,保留訊息會跨連線殘留並送給其後訂閱同一通道者).
+- 盤點:Grep `authorizeSubscribe|authorizePublish|authorizeForward` 於 `src/WComorMqttServer.mjs`(站點全集:定義 3、傳入 `Aedes.createBroker` 3);Grep `chPrefix`(定義 1、`isChannel` 1、`publish` 事件 1);Grep `connackSent`(1 處);Grep `channels\.`(`approveChannel`、`revokeChannel` 與 `isApproved` 之 `get`/`set`/`delete`,皆以連線物件為鍵).
+- 判準:已套;三道授權各有只有它抓得到之案(見下測試).`authorizePublish` 內之 `isChannel(...)` 與 `isApproved` 互為備援(核准集合內只有字面通道),拿掉前者為等價變異;`publish` 事件之 `startsWith` 改 `indexOf` 於 `authorizePublish` 在位時為等價變異,須與 `authorizePublish` 成對移除才可觀察(`api-authorize` 之「請求內容不被當作請求執行」案).
+- 測試:`api-authorize`(TCP 與 WebSocket 各 17 案,共 34):單一非字面主題、帶萬用字元之通道、混合封包、未核准發布、取消訂閱後撤銷核准、遺囑訊息、保留訊息(發布到未核准與到自己核准之通道各一案)、`clean: false` 之還原訂閱與離線佇列、離線佇列清空期間之真訂閱(防誤拒)、同 id 接管、中段含 `topic|` 之主題、端到端之攻擊者與正常使用者.
+- 已知限制:通道名稱由使用端隨機產生,任何連線可訂閱它知道名稱之字面通道,故通道之保密性取決於其隨機 id(範圍外:更強之 `genID`).
+
+### R15 遠端輸入與注入函數之結果不得使行程結束
+
+- 規則:(1)`authenticate` 同步拋錯或 reject 視為驗證失敗(CONNACK 與每則請求同一判斷),回傳非 Promise 者 `await` 後以其真假判定;(2)`onClientChange` 拋錯或 reject 經 `report` 回報,傳入之 `clients` 為複本;(3)啟動後 server 之 `'error'`、aedes 之 `error`/`clientError`/`connectionError` 不使行程結束,啟動失敗仍為 reject;(4)`report` 永不拋錯,訊息只含固定詞彙與錯誤之安全摘要(`getDiagBriefErr`,不含錯誤訊息與 stack),交 `opt.funLog`,未給則 `console.warn`;(5)`execFunction` 之 rejection 一律 `.catch`;(6)`src/` 內除啟動成功之兩行 `console.log` 與 `report` 之 `console.warn` 外無 `console` 站點.
+- 盤點:Grep `\bconsole\b` 於 `src/`(站點全集:Server 3〔啟動成功 2、`report` 1〕、Client 0;由 `unit-consolesites` 以 `test/tools/scanConsole.mjs` 釘住);Grep `\.on\('error'` 於 Server(`aedes`、`serverNode`、`serverBrowser` 3 處).
+- 判準:已套.
+- 測試:`api-failsafe`(以子行程跑被測 server,斷言離開碼、`unhandledRejection` 收集與回報內容)、`unit-consolesites`.
+
+### R16 選項檢查與固定詞彙之回覆
+
+- 規則:(1)`opt` 以 `getOptReader` 讀取一次;`opt` 本身未給(`undefined`、`null`)視為未給,各鍵取預設(與 `{}` 同,dspec V4;不另設「opt 必給」之檢查);給了而不可讀或非一般物件者,由嚴格讀取之 `port` 拒絕,以 Promise reject 回應(`invalid opt: must be a readable object`,不同步拋錯);(2)`opt.port` 以 `rd.strictInt('port', 8080, { use: 'port' })` 讀取(預設 8080),`opt.portWeb` 同,未給為 `port + 10`(預設 8090),逾 65535 者拒絕(恰 65535 可用);給了而無效者拒絕,不取預設;(3)`opt.authenticate`、`opt.filterFuncs` 給了而非函數者於建構時拒絕(`undefined`、`null` 視為未給);(4)`opt.funcs` 非物件視為未給,函數清單只含自有且值為函數之鍵(列舉與讀取成員於建構之 try 內,存取器或代理物件拋錯以固定訊息 `invalid opt.funcs: must be a readable object` reject(V19 詞彙));`filterFuncs` 之結果須為陣列,並與函數清單取交集;(5)`func` 須為非空字串且同時為函數清單與該 token 可用者;(6)回覆之錯誤文字為固定詞彙 `can not authenticate token`、`can not find function`、`can not serialize output`,不含 token、函數名稱或原生錯誤文字;使用者函數之錯誤經 `maskDiagErr` 遮蔽憑證樣式,形狀 `{ err, name, code }` 加 `reject: true`,被拒絕之值之訊息或名稱無法轉為字串時回固定訊息 `{ err: 'unknown error' }`;(7)請求未帶 `func` 以空名稱處理(不被任何函數匹配);(8)`report` 之訊息為 `[<tag>] <what> failed (<錯誤類別>)`,類別取 `getDiagBriefErr(err, { format: 'text' })`(未指定 `format` 時回物件,不可省).
+- 盤點:Grep `rd\.|rd\(` 於 Server(站點:`port`、`portWeb`、`authenticate`、`filterFuncs`、`onClientChange`、`funLog`、`funcs` 共 7 處);Grep `err: '` 於 Server(固定詞彙站點);Grep `maskDiagErr`(1 處).
+- 判準:已套.
+- 測試:`api-optcheck`(伺服器端 22 案,見 R17 之使用者端案另計);`api-failsafe` 之 `onClientChange` 案以逐字比對釘住 `report` 之訊息.
+
+### R17 使用者端之選項讀取與錯誤
+
+- 規則:(1)`opt` 以 `getOptReader` 讀取,每個鍵只讀一次,不寫回呼叫端之 `opt`;(2)輸入先 `o2j` 序列化,失敗以 `W_COMOR_INVALID_INPUT` 與固定詞彙 `can not serialize input` reject,不送出;(3)送出失敗(發布回呼之錯誤、同步拋錯)分別以 `W_COMOR_DISCONNECTED`、`W_COMOR_INVALID_INPUT` 與 `can not send: <函數名稱>` reject,不含原生錯誤文字;(4)伺服器回傳之函數清單須為陣列才採用,非非空字串之元素略過;(5)函數清單只採用本連線 `getFuncs` 呼叫之回覆(經該次呼叫之 `_id` 配對,於其 `.then` 內 `bindFuncs`),一般呼叫之回傳值即使形狀同 `{ sys: 'sys', funcs: [...] }` 亦不改動函數物件.
+- 盤點:Grep `rd\(` 於 Client(`url`、`token`、`open`、`close`、`error`、`reconn` 6 處);Grep `opt\.` 於 Client(讀取站點,不得有賦值);Grep `W_COMOR_` 於 Client.
+- 判準:已套.
+- 測試:`api-optcheck`(使用者端 8 案).
+
 ## 三、測試規則
 
-### R20 測試埠固定且各檔不同
+### R20 測試埠:既有檔固定且各檔不同,新增檔以作業系統配發
 
-- 規則:埠 >= 8000、寫死、不隨機、各測試檔互不重複;web port 為 nodejs port + 10(或明列).用到使用者端之案例於結束時以 `closeClients()` 關閉(使用者端現有 `close()`),不再靠互異 port 迴避殘留;仍保持各案例互異 port.
+- 規則:既有測試檔之埠 >= 8000、寫死、不隨機、各檔互不重複;web port 為 nodejs port + 10(或明列).2026-12-15 新增之測試檔(`api-authorize`、`api-failsafe`、`api-optcheck`)不寫死埠,以 `test/tools/helper.mjs` 之 `getFreePorts`/`startServerFree`(逐一 `listen(0)` 取得埠後才一併關閉,故互不相同)取得;需要「埠被占用」之案,占用者須不帶主機位址監聽(Windows 上綁在 `127.0.0.1` 之埠不阻擋另一個不帶主機位址之綁定,反之亦然).用到使用者端之案例於結束時以 `closeClients()` 關閉(使用者端現有 `close()`),不再靠互異 port 迴避殘留;仍保持各案例互異 port.
 - 站點全集(nodejs/web):8210/8220(roundtrip)、8230/8240 與 8231/8241(restart)、8250/8260(protokeys)、8270/8280、8271/8281、8272/8282、8273/8283(auth)、8290/8300、8291/8301、8292/8302(lifecycle)、8310/8320、8311/8321、8312/8322、8313(無 server)、8314/8324(clientclose)、8330/8340、8331/8341(reject)、8350/8360、8351/8361(disconnect).`srv.mjs` 範例用 8080/8081/8090/8091,不與測試重疊.
-- 盤點:Grep `PORT|port:` 於 `test/`.
+- 盤點:Grep `PORT|port:` 於 `test/`(寫死者之全集如上;新增檔以 Grep `getFreePorts|startServerFree` 應有站點,寫死之 `port:` 僅 `api-optcheck` 之界線案:65535 與 65526 於選項檢查階段即拒絕、不監聽;65525 會實際綁定 65525 與 65535,綁定失敗時只要不是 portWeb 範圍之拒絕即可;另「port 與 portWeb 皆未給」之預設值案實際綁定 8080 與 8090,被他行程占用時以啟動錯誤所指之埠為 8080 或 8090 為準).
 
 ### R21 以事件同步,不以固定延時同步
 

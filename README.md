@@ -15,7 +15,7 @@ A websocket communicator in nodejs and browser. Mapping functions from nodejs to
 - 適用:要以MQTT讓使用端像呼叫本地函數一樣呼叫Node.js伺服端函數(輸入為單一物件);伺服端內建broker(aedes),Node.js使用端連`port`,瀏覽器連`portWeb`(MQTT over WebSocket)
 - 適用:呼叫失敗須依`err.code`分辨原因(伺服端函數拒絕、斷線、已關閉、輸入無法序列化;無此函數或驗證不通過則為resolve `{ err }`)
 - 適用:要由程式停止伺服端(`close()`)與使用端(`client.close()`)
-- 不適用:同一伺服端上之使用端彼此不互信(例如不同權限之使用者共用)
+- 不適用:同一伺服端上之使用端彼此不互信(例如不同權限之使用者共用):使用端只能訂閱與發布自己之通道,但通道之保密性取決於其隨機id,且通過`authenticate`之使用端皆可呼叫其可用之函數(見〈Breaking changes〉)
 - 不適用:接既有之外部MQTT broker,或做一般之MQTT發佈與訂閱(本套件只做函數呼叫)
 - 不適用:大檔切片上傳與串流下載,請用`w-converhp`
 - 不適用:使用端要接收伺服端廣播,請用`w-converws`或`w-conversi`
@@ -25,8 +25,8 @@ A websocket communicator in nodejs and browser. Mapping functions from nodejs to
 
 | 名稱 | 參數 | 說明 |
 | --- | --- | --- |
-| WComorMqttClient | opt, [opt.url], [opt.token], opt.open, opt.close, opt.error, opt.reconn | 建立MQTT使用者(Node.js與Browser)端物件 |
-| WComorMqttServer | opt, [opt.port], [opt.portWeb], opt.authenticate, [opt.funcs] | 建立MQTT伺服器 |
+| WComorMqttClient | opt, [opt.url], [opt.token], opt.open, opt.close, opt.error, opt.reconn, [opt.debug], [opt.funLog] | 建立MQTT使用者(Node.js與Browser)端物件 |
+| WComorMqttServer | [opt], [opt.port], [opt.portWeb], [opt.authenticate], [opt.filterFuncs], [opt.funcs], [opt.onClientChange], [opt.debug], [opt.funLog] | 建立MQTT伺服器 |
 
 <!-- wpt:api:end -->
 
@@ -328,14 +328,14 @@ There is no compatibility layer; adjust the code that calls the mapped functions
 
 | Situation | Before | Now | What to change |
 |---|---|---|---|
-| A server function (`opt.funcs`) rejects or throws | The server only logged it; the client call never settled | The client call **rejects** with an `Error`: `err.code === 'W_COMOR_REMOTE_ERROR'`, `err.message` is the message of the server error (a string or an object rejection is converted to text), plus `err.remoteName` (error class name) and `err.remoteCode` (the `code` of the server error) when present. The server stack is never sent | Add `.catch` to calls. Do not put secrets in error messages: the message is sent to the client |
+| A server function (`opt.funcs`) rejects or throws | The server only logged it; the client call never settled | The client call **rejects** with an `Error`: `err.code === 'W_COMOR_REMOTE_ERROR'`, `err.message` is the message of the server error (a string or an object rejection is converted to text), plus `err.remoteName` (error class name) and `err.remoteCode` (the `code` of the server error) when present. The server stack is never sent | Add `.catch` to calls. Do not put secrets in error messages: the message is sent to the client (credential-like text such as `Bearer ...`, `password=...` or `https://user:pw@host` is masked before it is sent, other text is sent as it is) |
 | A server function resolves `{ err: '...' }` | Resolved | Still resolves with the same data (only a rejection is an error) | Nothing |
-| Call to a function that is unknown or not allowed for the token | Resolved `{ err: 'can not find: <name>' }` | Same | Nothing |
+| Call to a function that is unknown or not allowed for the token (including names that are not strings, empty strings, or not a function) | Resolved `{ err: 'can not find: <name>' }` (or `<name> is not a function`) | Resolved `{ err: 'can not find function' }` (fixed text, the requested name is no longer echoed) | Do not parse the old text |
 | A client calls while it is disconnected | The request was dropped and the call never settled | The call **rejects at once** (not queued, not sent after reconnecting) with `err.code === 'W_COMOR_DISCONNECTED'` | Retry in your code after the `open` callback if you need to |
 | The connection drops while a call is waiting for its reply | Never settled | Rejects with `err.code === 'W_COMOR_DISCONNECTED'` | Same as above |
 | Server function returns `0`, `false`, `''`, `null` or `undefined` | The client call never settled | Resolves with that value (`undefined` becomes `null`) | Nothing |
 | Request input contains the text `"output"` | The request was silently ignored | Handled normally | Nothing |
-| Server function result can not be serialized (for example `BigInt`) | The client call never settled | Rejects with `W_COMOR_REMOTE_ERROR` (`can not serialize output: ...`) | Return JSON-compatible values |
+| Server function result can not be serialized (for example `BigInt`) | The client call never settled | Rejects with `W_COMOR_REMOTE_ERROR` (`can not serialize output`, fixed text) | Return JSON-compatible values |
 | Input of a call can not be serialized | Thrown inside the call | Rejects with `err.code === 'W_COMOR_INVALID_INPUT'` | Pass JSON-compatible input |
 | `opt.filterFuncs(token, funcs)` | The result of the first client replaced the function list of every later client, and calls of other tokens could fail with `can not find` | The result is used for that token only; `funcs` passed to `filterFuncs` is a copy; the allow list is evaluated per request, so a token can not call a function that `filterFuncs` removed for it, even without asking for the list first | Nothing, unless you relied on the shared effect |
 
@@ -356,6 +356,35 @@ await client.close() //stop reconnecting, end the connection, reject waiting cal
 * After `close()` the `open`, `close`, `error` and `reconn` callbacks are not called again, so closing on purpose does not trigger `opt.close`.
 * Without `close()`, the client reconnects every 5 seconds after a disconnect until the process ends (unchanged).
 * If the client has not connected yet (for example the token was refused), the Promise stays pending after `close()`; it is not rejected.
+
+## Breaking changes
+
+Each client talks to the server through its own channel (`topic|<random id>`, created by `w-comor-mqtt-client`). The broker now enforces that, and the server no longer trusts what a connection sends or what your injected functions return. The wire format (channel names, message fields, `W_COMOR_*` codes) is unchanged, so a client built with the previous version keeps working with the new server, and the new client with the previous server.
+
+**Channel authorization** (the broker is not a general MQTT broker, see 〈何時用 / 不適用〉):
+
+| Situation | Now |
+|---|---|
+| A connection subscribes to a literal channel (`topic|` plus a non-empty text, no `+` or `#`) | Granted for that connection only |
+| A connection subscribes to anything else (`#`, `+`, `$SYS/#`, `topic|+`, `topic|a/#`, a bare `topic|`, topics without the `topic|` prefix) | That topic gets the failure code `128` in the SUBACK; the connection stays open and its other topics in the same packet are not affected |
+| A connection publishes (including a will message) to a channel it did not subscribe to itself, or publishes a retained message (even to its own channel) | Refused; the broker closes that connection (requests and replies are never retained) |
+| A message is delivered | Checked again against the channels that connection was granted, so a mixed subscription packet or the stored subscriptions of a `clean: false` session never deliver other connections' messages |
+| A reconnect with the same client id | Nothing is inherited: a stored subscription is not granted again, the client has to subscribe again (`w-comor-mqtt-client` always does) |
+| A connection unsubscribes from a channel | The grant for that channel is removed; publishing to it is refused afterwards |
+
+Plain MQTT tools that subscribe to wildcards, or publish to topics other than their own channel, no longer work against this server. A channel name is only as private as its random id: do not expose it.
+
+**Options and messages**
+
+* `opt` itself: anything that is given but is not a plain object (an array, a number, a string, a function, a class instance, a revoked proxy) now rejects the returned Promise with `invalid opt: must be a readable object`. `undefined` and `null` still mean not given: `new WComorMqttServer()` starts on the default ports 8080 and 8090, the same as `{}`.
+* `opt.port` and `opt.portWeb`: a value that is given but is not an integer from 1 to 65535 now **rejects** the returned Promise (before it silently used another port). When `opt.portWeb` is not given it is `opt.port + 10`, and the Promise rejects when that is above 65535. Strings of digits are accepted.
+* `opt.authenticate` and `opt.filterFuncs`: given but not a function now rejects the Promise (`undefined` and `null` still mean not given). A throw or a rejection inside `authenticate` counts as a failed authentication, both at connect time and for every request; it never ends the process.
+* `opt.funcs` that is not an object is treated as no functions; one whose members can not be read (a getter or a proxy that throws) rejects the Promise. Only own keys whose value is a function are offered and callable. A `filterFuncs` result that is not an array rejects that request.
+* `opt.onClientChange(clients, opt)` receives a copy of the clients list; a throw or a rejection is reported and does not affect the connection.
+* New `opt.funLog(msg, { fn, reason })` on the server (the client reads the same option for its option warnings): it receives the runtime failures that can not be answered to a client (a throw or rejection of `onClientChange`, server or broker errors, a failed publish, an unexpected failure while handling a request). Without it `console.warn` is used. The text contains fixed words and the error class and code only, never the error message.
+* After start, a socket error, a broker error or malformed bytes on either port do not end the process. A failure to start still rejects the Promise.
+* Replies use fixed texts: `can not authenticate token`, `can not find function`, `can not serialize output`. They no longer contain the token, the function name or the text of a native error. A function result that JSON can not carry (a function, a Symbol, an object whose `toJSON` returns `undefined`, BigInt, a circular structure) is answered with `can not serialize output` and the reject flag.
+* `w-comor-mqtt-client`: `opt` is read once and never written back; a call whose input can not be serialized rejects with `W_COMOR_INVALID_INPUT` (`can not serialize input`); `W_COMOR_DISCONNECTED` and `W_COMOR_INVALID_INPUT` for a failed send carry `can not send: <function name>` without the native text; a function list from the server is adopted only when it is an array and only from the reply to the client's own function-list request (a call result that merely looks like a list changes nothing), and entries that are not non-empty strings are skipped.
 
 ## Documentation
 To view documentation or get support, visit [docs](https://yuda-lyu.github.io/w-comor-mqtt/global.html).

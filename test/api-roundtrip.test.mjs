@@ -86,7 +86,7 @@ describe('api-roundtrip: 連線與函數映射之往返', function() {
         assert.strictEqual(await withTimeout(wo.add({ p1: 7, p2: 8 }), 10000, 'add via ws'), 15)
     })
 
-    it('以不存在之函數名稱呼叫, 伺服器回傳{ err: "can not find: ..." }', async function() {
+    it('以不存在之函數名稱呼叫, 伺服器回傳固定詞彙{ err: "can not find function" }(不含請求之函數名稱)', async function() {
         //spec: 伺服器端無該函數時回傳err; 以原始MQTT連線驗證(映射物件無法呼叫不存在之函數)
         let c = await mqtt.connectAsync(`mqtt://localhost:${PORT}`, { clientId: 'raw-rpc-1', username: 'tok-raw', reconnectPeriod: 0 })
         c.on('error', function() {})
@@ -106,7 +106,7 @@ describe('api-roundtrip: 連線與函數映射之往返', function() {
         await c.publishAsync(topic, JSON.stringify({ token: 'tok-raw', _id: 'id-1', func: 'nope', input: null }), { qos: 1 })
         let res = await withTimeout(pm, 10000, 'rpc reply')
         assert.strictEqual(res._id, 'id-1')
-        assert.deepStrictEqual(res.output, { err: 'can not find: nope' })
+        assert.deepStrictEqual(res.output, { err: 'can not find function' })
         await c.endAsync()
     })
 

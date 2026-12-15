@@ -2,59 +2,72 @@
 
 本檔記當前已開發功能之最新狀態(各功能做到哪裡、對應之規則帳本條目與測試檔、已知缺口與待辦、最近一次驗證或發布之版本),只記現況、不寫過程(過程見`sgud/exp/experience.md`).藍圖見`sgud/rule/rulebook.md`.
 
-## 版本(最近驗證:2026-11-09,Node.js v24.22.1)
+## 版本(最近驗證:2026-12-15,Node.js v24.22.1)
 
 | 項目 | 現況 |
 |---|---|
-| 套件版號 | 1.1.17(本輪未動) |
+| 套件版號 | 1.1.67(本輪未動;發布由使用者之流程執行) |
 | engines | `node >= 20`(aedes 1.x 之硬性需求) |
 | aedes | `^1.2.0`(安裝 1.2.0;0.51.x 有未修補之遠端 DoS 公告,0.x 無回補) |
-| aedes-server-factory | `^0.2.1`(0.2.1 為最新版;只使用 `aedes.handle`,與 aedes 1.x 相容,由 `api-roundtrip` 之 ws 案例實測) |
-| mqtt | `^5.16.1`(安裝 5.16.1);README 瀏覽器段之 CDN 為 `mqtt@5.16.1` |
-| wsemi | `^1.9.52` |
-| 傳遞依賴 ws | aedes-server-factory 之 `ws` 已於 lock 內由 7.5.9 升至 7.5.13(範圍內升版);`npm audit --omit=dev` = 0 |
-| 建置 | `dist/` 為發布時自動產製,本輪未動;以相同選項建置至暫存夾後,UMD 以 `require` 載入,server 往返、函數 reject、client `close()` 皆成功(Node 24) |
+| aedes-server-factory | `^0.2.1`(只使用 `aedes.handle`,與 aedes 1.x 相容,由 `api-roundtrip` 之 ws 案例實測) |
+| mqtt | `^5.17.0`(安裝 5.17.0) |
+| wsemi | `^1.9.113`(安裝 1.9.113;`getOptReader`、`maskDiagErr`、`getDiagBriefErr`、`o2j`、`haskey` 等取自此版) |
+| 建置 | `dist/` 為發布時自動產製,本輪未動 |
 
 ## 功能
 
 | 功能 | 現況 | 規則帳本 | 測試 |
 |---|---|---|---|
-| Server 啟動(`new WComorMqttServer(opt)` 回傳 Promise → `{ port, portWeb, close }`) | 完成;`Aedes.createBroker` + nodejs port(net)+ web port(aedes-server-factory ws) | R01,R03 | `api-roundtrip`,`api-lifecycle` |
-| Server 關閉(`close()`) | 完成;冪等,關閉全部連線與兩個 port;啟動失敗時回收已開之資源;關閉後函數才完成者不回覆 | R03 | `api-lifecycle`,`api-disconnect` |
-| 函數映射往返(getFuncs → 映射 → 呼叫,含巢狀名稱、並行呼叫) | 完成 | R05 | `api-roundtrip` |
-| `filterFuncs` 依 token 過濾可用函數 | 完成;過濾結果只對該 token 有效(傳入 `filterFuncs` 者為複本),呼叫白名單依 token 於每次請求重算 | R05,R10 | `api-roundtrip`,`api-auth` |
-| 使用者身份驗證(`authenticate`) | 完成;拒絕時 CONNACK 5,使用者端 `opt.error` | R06 | `api-auth` |
-| `onClientChange`(連線與斷線皆觸發) | 完成(修正事件名筆誤) | R02 | `api-roundtrip`,`api-lifecycle` |
+| Server 啟動(`new WComorMqttServer(opt)` 回傳 Promise → `{ port, portWeb, close }`) | 完成;`Aedes.createBroker` + nodejs port(net)+ web port(aedes-server-factory ws);`opt` 本身未給(`undefined`、`null`)同 `{}` 取預設;`opt` 無效(給了而不可讀或非一般物件、`port`/`portWeb` 給了而無效、`authenticate`/`filterFuncs` 給了而非函數、`opt.funcs` 之成員讀取即拋錯)以 Promise reject 拒絕,啟動失敗(如埠被占用)亦 reject 且回收已開之資源 | R01,R03,R16 | `api-roundtrip`,`api-lifecycle`,`api-optcheck` |
+| Server 關閉(`close()`) | 完成;冪等,關閉全部連線與兩個 port;關閉後函數才完成者不回覆 | R03 | `api-lifecycle`,`api-disconnect` |
+| 函數映射往返(getFuncs → 映射 → 呼叫,含巢狀名稱、並行呼叫) | 完成;函數清單只含 `opt.funcs` 之自有且為函數之鍵;`func` 須為非空字串 | R05,R16 | `api-roundtrip`,`api-optcheck` |
+| `filterFuncs` 依 token 過濾可用函數 | 完成;結果只對該 token 有效,須為陣列並與函數清單取交集,否則該次呼叫以錯誤回覆 | R05,R10,R16 | `api-roundtrip`,`api-auth`,`api-optcheck` |
+| 使用者身份驗證(`authenticate`) | 完成;拒絕時 CONNACK 5,使用者端 `opt.error`;`authenticate` 同步拋錯或 reject 視為驗證失敗,回傳非 Promise 者依其真假 | R06,R15 | `api-auth`,`api-failsafe` |
+| 通道授權(訂閱、發布、送達) | 完成;只准訂閱字面通道(`topic|` 字首、其後非空、不含 `+`/`#`),只准發布到該連線核准之通道,送達前再檢查;被拒之訂閱 SUBACK 128 且連線不中斷,被拒之發布(含遺囑、保留訊息一律拒絕)aedes 中斷該連線;核准集合以連線物件為鍵,連線結束即清除,取消訂閱(UNSUBSCRIBE)即撤銷該通道之核准 | R14 | `api-authorize`(TCP 與 WS) |
+| `onClientChange`(連線與斷線皆觸發) | 完成;拋錯或 reject 交 `opt.funLog`(未給則 `console.warn`),傳入之 `clients` 為複本 | R02,R15 | `api-roundtrip`,`api-lifecycle`,`api-failsafe` |
+| 失效安全(遠端輸入與注入函數之結果不使行程結束) | 完成;啟動後 server 之 `error`、aedes 之 `error`/`clientError`/`connectionError`、不合規之位元組、`funLog` 本身之失敗皆不使行程結束;`src/` 之 `console` 站點只剩 3 處 | R15 | `api-failsafe`,`unit-consolesites` |
+| 回覆訊息 | 完成;固定詞彙 `can not authenticate token`/`can not find function`/`can not serialize output`,不含 token、函數名稱與原生錯誤文字;輸出無法序列化或經 JSON 序列化會被省略(函數、Symbol、`toJSON` 回傳 undefined)者亦以 `can not serialize output` 加 `reject: true` 回覆,函數只執行一次;使用者函數之錯誤經 `maskDiagErr`,形狀 `{ err, name, code }` 加 `reject: true` | R11,R16 | `api-optcheck`,`api-reject`,`api-roundtrip` |
 | 使用者端斷線重連(Node.js) | 完成;斷線 → `close` → 5 秒 → `reconn` → 重連 → 映射重綁 | R07 | `api-restart` |
 | 伺服器端函數 reject/拋錯 → 使用者端呼叫 reject | 完成;`W_COMOR_REMOTE_ERROR`,帶訊息、`remoteName`、`remoteCode`,不含 stack | R11 | `api-reject` |
 | 函數回傳 0/false/''/null/undefined | 完成;皆 resolve(undefined 轉 null);回覆以頂層 `output` 鍵辨識 | R11 | `api-reject` |
-| 斷線期間之呼叫、等待回覆時斷線 | 完成;立即以 `W_COMOR_DISCONNECTED` reject,不排隊不補送 | R12 | `api-disconnect` |
+| 斷線期間之呼叫、等待回覆時斷線 | 完成;立即以 `W_COMOR_DISCONNECTED` reject,不排隊不補送,訊息不帶原生錯誤文字 | R12,R17 | `api-disconnect`,`api-optcheck` |
 | 使用者端 `close()` | 完成;冪等,取消重連計時器,結束連線,等待回覆之呼叫以 `W_COMOR_CLOSED` reject,close 後不再觸發回調 | R13 | `api-clientclose` |
-| 以 Object.prototype 同名字串為 clientId/topic/函數名稱 | 不使 broker 崩潰(靠 aedes >= 1.1.3) | R04 | `api-protokeys` |
+| 使用者端選項讀取與輸入序列化 | 完成;`opt` 以 `getOptReader` 各鍵只讀一次、不寫回呼叫端之 `opt`;輸入先 `o2j` 序列化,失敗以 `W_COMOR_INVALID_INPUT` reject;函數清單只採用本次 `getFuncs` 呼叫(以 `_id` 配對)之回覆,且須為陣列,只綁定其中非空字串之名稱(一般呼叫之回傳值即使形狀同函數清單亦不被採用) | R17 | `api-optcheck`,`api-reject` |
+| 以 Object.prototype 同名字串為 clientId/topic/函數名稱 | 不使 broker 崩潰(靠 aedes >= 1.1.3);裸名稱之訂閱被拒(SUBACK 128) | R04,R14 | `api-protokeys` |
 | Browser 端(UMD,mqtt.js over ws) | 以 Node 端 ws 連線之測試涵蓋通道;瀏覽器本身未測 | R01 | `api-roundtrip`(ws 案例) |
 
-## 測試(`npm test`,mocha `--parallel`;2026-11-09:52 passing、0 pending、0 failing,連跑 5 次一致,約 17 秒)
+## 測試(`npm test`,mocha `--parallel`)
 
-| 檔 | 案數 | 固定 port(nodejs/web) | 驗證之行為 |
+案數於 2026-12-15 以 `mocha --dry-run` 盤點,共 144 案;全套實跑之結果見最近一輪之回報.
+
+| 檔 | 案數 | 埠 | 驗證之行為 |
 |---|---|---|---|
 | `test/all.test.mjs` | 1 | — | 佔位案(`1===1`),不驗證任何行為,屬舊檔 |
-| `test/api-roundtrip.test.mjs` | 8 | 8210/8220 | 啟動回傳物件、函數映射與 filterFuncs、呼叫與並行、token 傳遞、ws 通道、不存在函數、onClientChange 增減 |
+| `test/api-roundtrip.test.mjs` | 8 | 8210/8220 | 啟動回傳物件、函數映射與 filterFuncs、呼叫與並行、token 傳遞、ws 通道、不存在函數(固定詞彙)、onClientChange 增減 |
 | `test/api-restart.test.mjs` | 2 | 8230/8240、8231/8241 | A:關閉後立即重啟,使用者端重連並以同一映射物件再呼叫;B:停機跨過一次失敗重連,重啟後恢復 |
-| `test/api-protokeys.test.mjs` | 14 | 8250/8260 | 12 個 Object.prototype 同名字串作 clientId 與 topic;`__proto__`/`constructor` 等作函數名稱;探測後 broker 仍服務 |
+| `test/api-protokeys.test.mjs` | 15 | 8250/8260 | 12 個 Object.prototype 同名字串作 clientId 與 topic;`__proto__`/`constructor` 作函數名稱;裸名稱訂閱被拒;探測後 broker 仍服務 |
 | `test/api-auth.test.mjs` | 5 | 8270/8280、8271/8281、8272/8282、8273/8283 | 驗證拒絕與其後他人可用;filterFuncs:低權限先連、高權限先連、直接呼叫被過濾之函數被拒且不影響他 token |
 | `test/api-lifecycle.test.mjs` | 4 | 8290/8300、8291/8301、8292/8302 | close 釋放 port 並中斷連線、冪等;再啟動;nodejs port 被占用 reject;web port 被占用 reject 且回收 nodejs port |
 | `test/api-reject.test.mjs` | 11 | 8330/8340、8331/8341 | 函數 reject(Error/字串/物件/同步拋錯)、不含 stack、resolve 含 err 鍵之資料、0/false/''/null/undefined、輸入含 "output"、輸出或輸入無法序列化、非物件請求、filterFuncs reject |
-| `test/api-clientclose.test.mjs` | 5 | 8310/8320、8311/8321、8312/8322、8313(無 server)、8314/8324 | close 結束連線與冪等與 close 後呼叫;等待回覆者被 reject;以 `mock.timers` 驗重連計時器被 `clearTimeout` 取消且虛擬時間經過後不再重連(離線後與連線從未成功兩種);驗證被拒者可 close |
-| `test/api-disconnect.test.mjs` | 2 | 8350/8360、8351/8361 | 斷線期間呼叫立即 reject 且重連後不補送;等待回覆時停機 reject,函數之後完成不產生錯誤或 publish 錯誤輸出 |
-| `test/tools/helper.mjs`、`test/tools/protoAttack.mjs` | — | — | 事件記錄器(以事件同步)、啟動輔助(`closeClients` 統一關閉使用者端)、Object.prototype 同名字串探測 |
+| `test/api-clientclose.test.mjs` | 5 | 8310/8320、8311/8321、8312/8322、8313(無 server)、8314/8324 | close 結束連線與冪等與 close 後呼叫;等待回覆者被 reject;以 `mock.timers` 驗重連計時器被取消;驗證被拒者可 close |
+| `test/api-disconnect.test.mjs` | 2 | 8350/8360、8351/8361 | 斷線期間呼叫立即 reject 且重連後不補送;等待回覆時停機 reject,函數之後完成不產生錯誤 |
+| `test/api-authorize.test.mjs` | 34(TCP 與 WS 各 17) | `listen(0)` | 訂閱(單一非字面、帶萬用字元、混合封包)、取消訂閱後撤銷核准、發布(未核准、遺囑、保留:含發布到自己核准之通道)、`clean: false` 之還原訂閱與離線佇列、離線佇列清空期間之真訂閱(防誤拒)、同 id 接管、中段含 `topic|` 之主題、端到端之攻擊者與正常使用者 |
+| `test/api-failsafe.test.mjs` | 9 | `listen(0)` | 以子行程跑被測 server:`authenticate` 拋錯/拒絕/非 Promise、`onClientChange` 拋錯/reject/複本、`funLog` 自身失敗、啟動後 server 與 broker 之 error 事件、不合規之位元組(兩個 port)、各形狀之請求內容、啟動失敗維持 reject |
+| `test/api-optcheck.test.mjs` | 30(server 22、client 8) | `listen(0)` | `opt` 與各鍵之建構時檢查、`funcs` 與 `filterFuncs` 之處理、函數名稱、固定詞彙之回覆、使用者函數錯誤之遮罩、請求內容之位元組、使用者端之 `opt` 讀取與錯誤 |
+| `test/unit-consolesites.test.mjs` | 18 | — | `console` 站點掃描器之自測(盲點寫法各有正例、含 CRLF)與兩個原始檔之站點數 |
+| `test/tools/` | — | — | `helper.mjs`(事件記錄器、啟動輔助、`getFreePorts`/`startServerFree`、`closeClients`)、`protoAttack.mjs`、`rawMqtt.mjs`(原始 MQTT 編解碼)、`failChild.mjs`(失效安全之子行程場景)、`scanConsole.mjs`(站點掃描器) |
 
-變異驗證(2026-11-09,逐一注入單一錯誤、跑對應測試檔、還原並以內容比對確認):server 端 5 項(M1–M5,22 案轉紅)與 client 端斷線重連(M6,2 案轉紅)於上一輪;本輪 server 端 SM1(不送 reject 旗標)、SM2(undefined 不轉 null)、SM3(以字串比對辨識回覆)、SM4(不擋非物件請求)、SM6(關閉後仍回覆)、SM7(不依 token 檢查白名單)、SM8(filterFuncs 結果指派回共用清單,即原缺陷)、SM9(傳入 filterFuncs 者為共用清單本體)與 client 端 CM1–CM8(斷線不立即失敗、中斷不使等待者失敗、close 不使等待者失敗、重連計時器未記錄、0/false 不處理、不處理 reject 旗標、close 不結束連線、輸入無法序列化不轉 reject)皆有對應案例轉紅.
+變異驗證:各輪之紀錄見 `sgud/exp/experience.md`;2026-12-15 輪以主控之變異工具對兩個 src 檔跑自訂與機器變異,結果與處置見該輪回報.
 
 ## 已知缺口與待辦(範圍外,未修)
 
-1. **`opt.authenticate` 回傳 rejected Promise 或同步拋錯**:server 端 `authenticate()` 無 catch,rejected 時連線停滯、同步拋錯時為未處理之 rejection(讀碼推論,未實測).
-2. **`can not authenticate token: <token>` 回顯 token**:`execFunction` 驗證失敗分支之 `output.err` 含使用者端送來之 token(使用者端自己送的值回給自己,連線閘本就先擋;未實測是否有路徑讓此分支被走到).
-3. **函數之錯誤訊息會傳給使用者端**:`err.message` 原樣傳送(不含 stack);函數自行負責訊息內容(README 已寫明).
-4. **`filterFuncs` 以 token 字串為單位**:每個請求都呼叫一次(含每次函數呼叫,為依 token 重算白名單);函數昂貴者宜自行快取.
-5. `web.html`(開發用範例頁)仍載入 `mqtt@5.5.0`,未同步 README 之 5.16.1(非 README 範圍,未動).
-6. `test/all.test.mjs` 為佔位案,待決定保留或移除.
+1. **回覆仍帶 `token` 與 `func`**:回覆沿用請求之 `_id`、`token`、`func` 鍵(線上格式,使用者端依 `_id` 配對);`token` 於通道上隨回覆出現,通道之保密性取決於其隨機 id(R14 已知限制).建議下一個次版本不再回傳 `token`.
+2. **通道 id 之隨機性**:使用者端之 `genID` 決定通道之不可猜測性,未強化(範圍外).
+3. **連線數與訂閱數無上限**:未設單一來源之連線數、訂閱數或封包大小之上限(範圍外,待使用者裁示).
+4. **函數之錯誤訊息會傳給使用者端**:使用者函數之錯誤訊息經 `maskDiagErr` 遮蔽憑證樣式後原樣傳送(不含 stack),其餘文字由函數自行負責(README 已寫明).
+5. **`filterFuncs` 以 token 字串為單位**:每個請求都呼叫一次;函數昂貴者宜自行快取.
+6. `web.html`(開發用範例頁)仍載入 `mqtt@5.5.0`,未同步 README 之版本(非 README 範圍,未動).
+7. `test/all.test.mjs` 為佔位案,待決定保留或移除.
+8. **注入函數永不結算(`authenticate`、`filterFuncs`、`opt.funcs` 之函數)無逾時**:該次呼叫在使用者端永遠等待;`authenticate` 永不結算時,該連線卡在握手,伺服端 `close()` 亦不完成(改前版同,於 `tmp` 以原始 TCP 連線實測:8 秒內 `close()` 未結算).是否加逾時與預設值待裁示(範圍外).
+9. **使用者端初始化失敗時建構之 Promise 維持未決**:首次 `getFuncs` 失敗、被拒訂閱(SUBACK 128 經 mqtt.js 轉為錯誤)或首次函數清單到達前即 `close()`,皆經 `opt.error` 通知而 `pm` 不結算(README 與 `api-clientclose` 已明定,維持).
+10. **`clean: false` 之混合訂閱封包中被拒之主題仍隨整個封包寫入 broker 之持久訂閱**(aedes 之 subscribe handler 於該封包至少有一個核准之主題時,以整個 `packet.subscriptions` 呼叫 `addSubscriptions`):重連後之送達由 `authorizeForward` 擋下(`api-authorize` 釘住);離線期間是否替被拒之主題累積離線佇列(記憶體)未實測.是否禁止 `clean: false` 待裁示(範圍外).

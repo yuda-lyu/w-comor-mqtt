@@ -150,8 +150,9 @@ describe('api-auth: 依token過濾函數, 各token互不影響', function() {
         }
 
         //guest呼叫被過濾之函數(此前無任何getFuncs)
-        assert.deepStrictEqual(await rawCall('guest', 'addHide'), { err: 'can not find: addHide' })
-        assert.deepStrictEqual(await rawCall('guest', 'group.mul'), { err: 'can not find: group.mul' })
+        //(回覆為固定詞彙, 不含請求之函數名稱)
+        assert.deepStrictEqual(await rawCall('guest', 'addHide'), { err: 'can not find function' })
+        assert.deepStrictEqual(await rawCall('guest', 'group.mul'), { err: 'can not find function' })
         assert.strictEqual(await rawCall('guest', 'add'), 3)
 
         //guest經getFuncs被過濾後, admin之呼叫不受影響

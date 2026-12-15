@@ -53,7 +53,7 @@ function waitEvent(em, ev) {
 
 
 /**
- * 對指定broker以name作為clientId與topic進行: 連線, 同clientId再連線(接管), 訂閱, 發佈, 取消訂閱, 未訂閱即取消訂閱
+ * 對指定broker以name作為clientId與topic(主題為'topic|'加name)進行: 連線, 同clientId再連線(接管), 訂閱, 發佈, 取消訂閱, 未訂閱即取消訂閱(此步驟之主題為name本身)
  * 回傳各步驟觀察值, 供測試依spec斷言; 本函數不斷言
  *
  * @param {String} url broker網址, 例如'mqtt://localhost:8250'
@@ -73,21 +73,24 @@ export async function probeName(url, name, suffix) {
     r.c1ClosedByTakeover = true
     r.c2Connected = c2.connected
 
-    //c2訂閱name為topic, qos1, 回傳granted qos為1表示接受(128為拒絕)
-    let granted = await withTimeout(c2.subscribeAsync(name, { qos: 1 }), 10000, `subscribe[${name}]`)
+    //ch, 通道授權只准訂閱與發布以'topic|'開頭之字面通道, 故主題取'topic|'加name(clientId仍為name本身)
+    let ch = `topic|${name}`
+
+    //c2訂閱ch為topic, qos1, 回傳granted qos為1表示接受(128為拒絕)
+    let granted = await withTimeout(c2.subscribeAsync(ch, { qos: 1 }), 10000, `subscribe[${ch}]`)
     r.grantedQos = granted.map(function(v) {
         return v.qos
     })
 
-    //c2發佈至name, 應收到自己訂閱之訊息
+    //c2發佈至ch, 應收到自己訂閱之訊息
     let pmMsg = waitEvent(c2, 'message')
-    await withTimeout(c2.publishAsync(name, `payload-${name}`, { qos: 1 }), 10000, `publish[${name}]`)
-    let [topic, payload] = await withTimeout(pmMsg, 10000, `message[${name}]`)
+    await withTimeout(c2.publishAsync(ch, `payload-${name}`, { qos: 1 }), 10000, `publish[${ch}]`)
+    let [topic, payload] = await withTimeout(pmMsg, 10000, `message[${ch}]`)
     r.msgTopic = topic
     r.msgPayload = payload.toString('utf8')
 
-    //取消已訂閱之name
-    await withTimeout(c2.unsubscribeAsync(name), 10000, `unsubscribe[${name}]`)
+    //取消已訂閱之ch
+    await withTimeout(c2.unsubscribeAsync(ch), 10000, `unsubscribe[${ch}]`)
     r.unsubscribed = true
 
     //c3從未訂閱name即取消訂閱

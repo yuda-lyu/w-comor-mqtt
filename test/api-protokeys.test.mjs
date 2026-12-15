@@ -2,6 +2,7 @@ import assert from 'assert'
 import mqtt from 'mqtt'
 import { startServer, startClient, closeClients, withTimeout } from './tools/helper.mjs'
 import { PROTO_NAMES, probeName } from './tools/protoAttack.mjs'
+import { connectRaw, subscribeRaw, encDisconnect } from './tools/rawMqtt.mjs'
 
 
 //本檔固定port: 8250(nodejs用), 8260(web用), 不與其他測試檔重複
@@ -48,9 +49,10 @@ describe('api-protokeys: 以Object.prototype同名字串為clientId或topic不�
             assert.strictEqual(r.c1ClosedByTakeover, true)
             assert.strictEqual(r.c2Connected, true)
 
-            //spec(GHSA-52qw): 以該名稱為topic可訂閱(granted qos=1, 非128拒絕), 發佈後訂閱者收到相同topic與內容
+            //spec(GHSA-52qw): 以該名稱為通道名稱('topic|'加name)可訂閱(granted qos=1, 非128拒絕), 發佈後訂閱者收到相同topic與內容
+            //(通道授權只准字面通道, 故主題取'topic|'加name; 裸名稱主題之拒絕見下一案)
             assert.deepStrictEqual(r.grantedQos, [1])
-            assert.strictEqual(r.msgTopic, name)
+            assert.strictEqual(r.msgTopic, `topic|${name}`)
             assert.strictEqual(r.msgPayload, `payload-${name}`)
 
             //spec(GHSA-52qw): 取消訂閱已訂閱者, 以及取消從未訂閱者, 皆正常完成(取得unsuback)
@@ -86,10 +88,25 @@ describe('api-protokeys: 以Object.prototype同名字串為clientId或topic不�
             })
             await c.publishAsync(topic, JSON.stringify({ token: 'tok-proto', _id, func, input: null }), { qos: 1 })
             await withTimeout(pm, 10000, `reply of ${func}`)
-            assert.deepStrictEqual(replies[_id].output, { err: `can not find: ${func}` })
+            //spec: 回覆之錯誤訊息為固定詞彙, 不含使用者端傳入之函數名稱
+            assert.deepStrictEqual(replies[_id].output, { err: 'can not find function' })
         }
 
         await c.endAsync()
+        assert.deepStrictEqual(crashes, [])
+    })
+
+    it('以Object.prototype同名字串之裸名稱(無topic|字首)為訂閱主題: 該主題之SUBACK為失敗碼128, 連線不中斷, broker不崩潰', async function() {
+        //spec: 通道授權只准訂閱字面通道('topic|'開頭), 裸名稱不是通道, 被拒(SUBACK 128)而連線保持
+        for (let name of PROTO_NAMES) {
+            let { s, ack } = await connectRaw({ port: PORT }, { clientId: `raw-${name}`, username: 'tok-proto' })
+            assert.strictEqual(ack.returnCode, 0)
+            let granted = await subscribeRaw(s, [[name, 1]])
+            assert.deepStrictEqual(granted, [128], `bare name ${name} must be refused`)
+            assert.strictEqual(s.closed, false, `connection must stay for ${name}`)
+            s.send(encDisconnect())
+            s.end()
+        }
         assert.deepStrictEqual(crashes, [])
     })
 

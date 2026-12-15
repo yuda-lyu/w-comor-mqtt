@@ -28,6 +28,36 @@
 4. **變異驗證**(2026-11-09):在 server 暫時注入 M1 事件名改回筆誤、M2 `aedes.clients = {}`(重現原型鏈漏洞)、M3 關 ws、M4 驗證一律通過、M5 不關 aedes,一次跑 4 檔,22 案轉紅,各錯誤皆被對應案例抓到;M6 在使用者端移除斷線後之 `reconn()`,`api-restart` 2/2 轉紅.還原後全綠.
 5. **探測腳本**放 `./tmp/`,用完清掉;測試中之暫存放 `test/_tmp/<案名>/`(本輪測試無暫存檔).
 
+## 2026-12-15 通道授權、失效安全與選項檢查之經驗
+
+1. **aedes 1.2.0 授權鉤子之實測行為**(以原始 MQTT 連線量測,`test/tools/rawMqtt.mjs`):
+   - `authorizeSubscribe(client, sub, cb)` 回 `cb(null, null)`:該主題 SUBACK 為 128,連線不中斷,同封包之其他主題不受影響.
+   - `authorizePublish(client, packet, cb)` 回 `cb(err)`:aedes 中斷該連線(QoS 0/1、保留訊息、遺囑訊息皆然);遺囑訊息之 `client` 為 `null`.
+   - `authorizeForward(client, packet)` 回假值:該封包不送;即時送達與離線佇列清空都經過它.
+   - `clean: false` 時 aedes 把整個訂閱封包(**含被拒之主題**)持久化,只要封包內至少一個主題被核准;重連時還原之訂閱於 CONNACK 之前走 `authorizeSubscribe`,離線期間累積之訊息只有 `authorizeForward` 擋得住.
+   - 主題 `topic|+`、`topic|#`(萬用字元與其他字元同層)被 aedes 之主題驗證判為無效並中斷連線;`topic|a/#` 才是合法之萬用字元.故 `isChannel` 之萬用字元檢查對前兩者與 aedes 互為備援,對 `topic|a/#` 才是唯一防線.
+   - 伺服器自己之回覆以 `aedes.publish(packet)`(無 client)發出,不經 `authorizePublish`.
+2. **分辨「使用者端真正送出之訂閱」與「還原之訂閱」用 `client.connackSent`,不用 `client.connected`**:aedes 連線序列為 authenticate → … → 還原訂閱 → 登錄 → 送 CONNACK → 清空離線佇列;`connackSent` 於 CONNACK 寫出後即為 true,`connected` 要待離線佇列清空才為 true.使用者端於 CONNACK 後立即送出之訂閱封包會被即時處理(不排隊),若以 `connected` 判定,佇列較長時會被誤拒(SUBACK 128).此錯誤於首版以 `connected` 實作,由「離線佇列清空期間之真訂閱」一案(`api-authorize`,3000 則積壓)發現,另有變異 `R1-connackSent-to-connected` 鎖住.
+3. **核准集合以連線物件為鍵**(`WeakMap`),不以 `client.id` 為鍵:同 id 之後續連線(接管)為另一物件,不承接前一連線之核准;以 id 為鍵之變異由「同 id 接管」案抓到.
+4. **`startsWith` 與 `indexOf` 判定請求通道**:`publish` 事件以字首判定,但 `authorizePublish` 已擋下所有非核准通道之發布,兩者互為備援,單獨把 `startsWith` 改 `indexOf` 為等價變異;須與 `authorizePublish` 成對移除才可觀察(`R1-publish-event-indexOf-with-publish-guard-removed`).
+5. **wsemi 替換之等價性**:`u8arr2str` 為嚴格 UTF-8,遇無效位元組回空字串,與 `Buffer.toString('utf8')`(以替代字元解碼)**不等價**,換用會使含無效位元組之請求被忽略,故不換(`api-optcheck`「無效 UTF-8 之請求仍被處理」釘住);`haskey` 以 `in` 判定,對 `JSON.parse` 之結果與 `Object.hasOwn` 等價,僅在原型被污染時偏向多判(關閉方向),已換.
+6. **測試技術**:
+   - 驗「沒有送達」須先以自己核准通道之回音當屏障(發布一則並等其回音),才斷言無他人訊息,避免用延時.
+   - 驗「不使行程結束」須用子行程(`test/tools/failChild.mjs`),斷言離開碼並收集 `unhandledRejection`;子行程內以攔截 `net.createServer`/`http.createServer` 取得 server 物件以注入 `'error'` 事件(取得後須清空 `getFreePorts` 之探測用 server).
+   - Windows 上對 `127.0.0.1:<port>` 之監聽不會使無 host 之同埠監聽報 `EADDRINUSE`(反之亦然),故「埠被占用」之夾具須不帶 host 監聽,否則啟動不失敗且殘留之 server 使 mocha 不退出.
+   - mqtt.js 之預設匯出 `connect` 為不可設定之存取器,無法替換;改替換 `MqttClient.prototype.publish` 以模擬發布失敗.
+7. **mutcheck 於共用機器**:同時有他套件之測試在跑時,全套耗時倍增,預設逾時(max(30 秒, 基準×3))使「紅案過多而拖長」之變異歸 timeout(不算殺).改以 `--bail --timeout-min 150 --timeout-probe 0` 重跑.中途強制結束 mutcheck 後必以 `--restore <out>` 還原並確認 src 與 `orig/` 一致.
+8. **外審(獨立審查者)指出而自查漏掉之四處**,皆為此前就有之缺陷,補測並修正:
+   - 函數回傳函數、Symbol、或 `toJSON` 回傳 `undefined` 之物件:`JSON.stringify` 靜默省略 `output` 鍵,回覆缺 `output` 即被 `publish` 事件當作請求再處理(`input` 已刪)而反覆執行,原呼叫永不結束.舊碼只把 `undefined` 轉 `null`,漏了其他「序列化後消失」之值.修法:`isOmitted` 判定後改以 `can not serialize output` 與 reject 旗標回覆.測法:以三種回傳值各呼叫一次,斷言回覆含 `output`、函數只執行一次.
+   - 取消訂閱後核准集合未撤銷:授權以「有效訂閱」為依據,故須在 `unsubscribe` 事件撤銷;測試須發 UNSUBSCRIBE 並等 UNSUBACK(`rawMqtt.mjs` 補 `encUnsubscribe`/`unsubscribeRaw`).
+   - `opt.funcs` 成員之存取器或代理物件拋錯:列舉在建構之 try 之外而同步拋出,違反「建構以 Promise reject 回應」,移入 try 並以固定訊息 reject.
+   - 使用者端以回覆之形狀(`output.sys === 'sys'` 且有 `funcs` 陣列)辨識函數清單,一般呼叫之回傳值若形狀相同即改動函數物件;改為只在本連線 `getFuncs` 呼叫之 `.then` 內綁定(以 `_id` 配對).連帶須改寫「回傳非陣列清單不採用」一案:假伺服器對每個 `getFuncs` 只回覆一次,以「映射 Promise 維持未決」(等候一段時間確認)取代原先「同一 `_id` 連發三份清單」之寫法(第二份起因 `_id` 之監聽已移除而被丟棄).
+9. **變異之等價判定須證明不可觀察,不以「沒被殺」為據**:①對 `getOptReader` 讀取器呼叫兩次之變異不可觀察(讀取器每鍵快取,`node_modules/wsemi/src/getOptReader.mjs` 之 `cache`),須改直接讀 `opt.<鍵>` 之變異才驗得到「只讀一次」;②`.catch` 為最後防線(`execFunction` 內除 try 外之敘述不會拋錯)者,成對驗其承重:於 `execFunction` 末尾(回覆已送出之後)注入 `throw`,保留 `.catch` 者存活(失敗被回報、行程與測試不受影響),移除 `.catch` 者被殺(未處理之 rejection),兩者合起來才證明 `.catch` 有用而其本身不可由遠端輸入觸發;③`startsWith` 改 `indexOf` 與 `authorizePublish` 互為備援,見 4.
+10. **已知範圍外**:回覆物件仍含 `token` 與 `func`(線上格式,不改);通道名稱之保密性取決於使用者端隨機 id(`genID`);連線數與訂閱數無上限;函數永不 settle 或回覆發布失敗時使用者端之呼叫無期限;`authenticate` 永不 settle 之連線使 `close()` 懸置(aedes 於驗證完成前不登記該連線);`clean: false` 之混合訂閱封包中被拒之主題仍被 aedes 持久化(離線期間是否累積佇列未實測;送達被 `authorizeForward` 擋下);建構之 Promise 於首次函數清單抵達前 `close()` 者維持未決(R13 第 6 點之既有決定).
+11. **保留訊息(retain)一律拒絕**:外審指出核准通道上之 `retain: true` 發布會留在 broker,其後訂閱同一通道者(核准集合隨連線重建)會收到已結束連線之內容.本套件之請求與回覆皆不保留,故 `authorizePublish` 加 `packet.retain !== true`;測法須含「發布到自己核准之通道」(發布到未核准通道之保留訊息本來就被擋),並以第二條連線訂閱同一通道後用 barrier 確認沒有殘留.
+12. **外審之取捨與探測**:(1)mqtt.js 於 SUBACK 為 128 時令 `subscribe` 回呼收到錯誤(實測 `Subscribe error: Unspecified error`),使用者端已據以 reject,審查者稱「忽略 granted 而照常繼續」不成立;(2)`authenticate` 永不 settle 之 TCP 連線使 `close()` 不結算,改前版同樣(8 秒內未結算),屬既有行為,列範圍外;(3)審查者指出之測試品質問題(萬用字元案之目標主題根本不匹配、被前一道授權遮蔽而對目標檢查無鑑別力、跨連線無屏障)皆屬實:斷言「沒收到」前須有屏障(在自己核准之通道發布並等回送),且受害者之通道須是該萬用字元會匹配者,並以對照連線證明該訊息確實送出過.
+13. **機器變異(110 個)之補案與失敗路徑之衛生**:首輪存活者中屬缺口者為「預設值(埠 8080/8090)」「預設 portWeb 之 65535 界線」「`packErr` 外層備援(`message` 或 `name` 之 `toString` 拋錯者才走得到,`maskDiagErr` 對存取器拋錯者已先轉成 `[Getter/Setter]`,到不了備援)」「`report` 訊息之錯誤類別(`getDiagBriefErr` 未給 `format` 回物件,模板字串會變 `[object Object]`)」「缺 `func` 之預設值(須有一個名為 `x` 之函數才分得出)」;其餘為等價(迴圈邊界取到 `undefined` 而被非字串檢查略過、`indexOf` 不可能為 0、不可達之 `catch`).預設埠案不論成功或被占用皆可判:成功比對回傳之 `port`/`portWeb`,失敗比對錯誤之 `port`.另:斷言於 `s.end()` 之前拋出時原始連線殘留,伺服器 `close()` 等不到連線結束而使 `after` 與整個行程懸置(失敗被放大為逾時);`test/tools/rawMqtt.mjs` 以根層級掛鉤於失敗案例結束時中斷該案內開啟之連線,全部結束時再中斷剩餘者(通過之案不受影響).變異 `R8-payload-decoded-by-u8arr2str`(請求以嚴格 UTF-8 解碼)於整檔執行時使 `api-optcheck` 之測試行程不結束(mutcheck 記為 timeout),單獨跑「無效 UTF-8」案則斷言失敗(`timeout waiting packet`),另以鏡像檔與腳本重現同一路徑皆正常,停滯處未釐清(僅發生於該變異)。
+
 ## 2026-11-09 使用者端關閉、函數 reject、filterFuncs 之經驗
 
 1. **filterFuncs 污染之修前紅**(修補前實跑):低權限先連、高權限後連 → 高權限只見 `['add']`(應為 `add/addHide/echo/group`);高權限先連、低權限後連 → 高權限呼叫 `group.mul` 得 `{ err: 'can not find: group.mul' }`;未先 getFuncs 即直接呼叫被過濾之函數 → 照樣執行(回 3).根因:`execFunction` 的 `funcs = await opt.filterFuncs(token, funcs)` 把結果指派回共用變數,且呼叫白名單 `arrHas(funcs, func)` 用同一份.修法:共用 `funcs` 啟動後不再賦值;`getAllowedFuncs(token)` 每次傳複本給 `filterFuncs`;呼叫須同時在 `funcs` 與該 token 之可用清單內.測試的 `filterFuncs` 刻意以「就地修改傳入陣列」寫法(`funcs.length = 0`),才抓得到「傳入共用本體」這類變形(變異 SM9).
