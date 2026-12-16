@@ -69,9 +69,9 @@ function pkt(first, body) {
 
 
 /**
- * CONNECT封包
+ * CONNECT封包, version為協定等級(3為MQTT 3.1, 4為3.1.1(預設), 5為5.0), 版本5另帶空之屬性區段
  */
-export function encConnect({ clientId = '', username, clean = true, keepalive = 60, will } = {}) {
+export function encConnect({ clientId = '', username, clean = true, keepalive = 60, will, version = 4 } = {}) {
     let flags = 0
     if (clean) {
         flags |= 0x02
@@ -86,10 +86,11 @@ export function encConnect({ clientId = '', username, clean = true, keepalive = 
     if (username !== undefined) {
         flags |= 0x80
     }
-    let parts = [encStr('MQTT'), Buffer.from([4, flags]), u16(keepalive), encStr(clientId)]
+    let props = version === 5 ? [Buffer.from([0])] : []
+    let parts = [encStr(version === 3 ? 'MQIsdp' : 'MQTT'), Buffer.from([version, flags]), u16(keepalive), ...props, encStr(clientId)]
     if (will) {
         let wp = Buffer.from(will.payload || '', 'utf8')
-        parts.push(encStr(will.topic), u16(wp.length), wp)
+        parts.push(...props, encStr(will.topic), u16(wp.length), wp)
     }
     if (username !== undefined) {
         parts.push(encStr(username))

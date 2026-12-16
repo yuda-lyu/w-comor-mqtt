@@ -67,3 +67,12 @@
 5. **mqtt `end` 語意**:`client.end(true, {}, cb)` 強制結束(不等待 outgoing 清空),並因 `disconnecting` 為真而停止 mqtt.js 自身之重連;`'end'` 事件在連線完全結束後發出,用於自 `clients` 集合移除.使用者端 `close()` 對「尚在連線中」之 mqtt 連線,於 `connect` 事件發現 `closed` 即 `client.end(true)`.
 6. **`node:test` 之 `mock` 陷阱**(Node 24 實測):(1)`mock.method(globalThis, 'setTimeout')` 加 `mock.timers.enable` 後,`mock.restoreAll()` 再 `mock.timers.reset()`,第二輪起 `globalThis.setTimeout` 不會回到原函數,同行程後續測試之計時器全受影響.解法:`finally` 內還原後,明確把 `globalThis.setTimeout/clearTimeout` 指回載入時之原函數.另曾見一檔測試結束後行程延遲約 90 秒才退出,改為在 mock 視窗內建立 server 與 client 並明確還原後消失(確切成因未逐一拆解).(2)要驗證被測物之計時器被取消,被測物(含 server 與 client)須在 mock 視窗內建立,否則計時器是真實的,`tick` 不會觸發也沒有真正被取消.(3)測試輔助之防懸置計時器須用載入時取得之真實 `setTimeout`,否則被 mock 凍結而永不逾時.(4)`mock.timers` 僅在本機 Node 24 實測;`engines` 下限 Node 20 是否可用(文件記載約 20.4 起)為推測,需實測確認.
 7. **變異驗證腳本**(`tmp/am01b/mutate.mjs`,已清除,證據留存於主控任務資料夾):對 src 逐一做單點字串替換,模式比對須先轉換為檔案之換行(client 為 CRLF、server 為 LF),替換後各跑對應測試檔,`finally` 還原並以內容比對確認.一次注入多個變異再跑,無法歸因到單一變異,宜逐一.
+
+## 2026-12-17 aedes 1.2 → 2.1 升版要點
+
+1. **測試全綠不代表行為沒變**:改版後原有 144 案全綠,但 2.x 另接受 MQTT 5.0(1.2.0 以 CONNACK 1 拒絕),且 v5 之發布被拒回 0x87、連線不中斷,v3/v4 仍中斷;原測試只用 v4,抓不到.升 broker 大版要另查「新接受了哪些協定版本與封包」.
+2. **上限判定早於授權**:`maxSubscriptions` 之超額過濾式由 aedes 直接回失敗碼,不經 `authorizeSubscribe`;同一封包內被授權拒絕者仍占該封包之名額計算(分屬不同封包則不累積).
+3. **`authorizeSubscribe` 不回呼即停讀**:aedes 依序處理同一連線之 SUBSCRIBE/UNSUBSCRIBE,任一路徑不回呼,該連線之後續封包全部停住;同步拋錯則中斷連線.本套件以單一 `try/catch` 後唯一一個 `callback` 保證.
+4. **持久化行為改變**:2.x 只持久化核准之過濾式,還原時被拒者自持久化移除(1.2.0 會寫入整個封包);`clean: false` 之相關說明須依版本重核.
+5. **`preConnect` 拒絕不回 CONNACK**:回錯即中斷連線,錯誤只經 `connectionError`(非 `'error'`,不監聽不會使行程結束).
+6. **`ws` 公告**:升版時一併跑 `npm audit --omit=dev`;伺服端之 WebSocket 埠經 `aedes-server-factory` 用 `ws` 7.x,其修正版在其 `^7.5.0` 範圍內,更新 lockfile 即可,不需換套件.

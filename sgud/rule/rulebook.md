@@ -8,7 +8,7 @@
 
 ### R01 broker 以 `Aedes.createBroker` 非同步建立,不用預設匯出
 
-- 規則:`import { Aedes } from 'aedes'`;`aedes = await Aedes.createBroker({...})`;`authenticate` 於建立時給予(不留「監聽已開而驗證函數尚未賦值」之空窗);事件綁定於建立之後、兩個 port 開始監聽之前.aedes 1.x 之預設匯出呼叫即 throw;`package.json` 之 `engines.node` 須 `>=20`.
+- 規則:`import { Aedes } from 'aedes'`;`aedes = await Aedes.createBroker({...})`;`authenticate` 於建立時給予(不留「監聽已開而驗證函數尚未賦值」之空窗);事件綁定於建立之後、兩個 port 開始監聽之前.aedes 1.x 起預設匯出不可用(2.x 已移除);`package.json` 之 `engines.node` 須 `>=22.19.0`(aedes 2.x 之硬性需求).
 - 盤點:Grep `from 'aedes'`(站點全集:`src/WComorMqttServer.mjs` 1 處,須為具名匯入);Grep `Aedes\(` 與 `createBroker`(僅 `Aedes.createBroker(`);Grep `"engines"` 於 `package.json`.
 - 判準:已套(1/1;engines 已有).
 - 測試:`api-roundtrip`(啟動回傳與往返)、`api-lifecycle`.
@@ -29,7 +29,7 @@
 
 ### R04 網路輸入不得作為原型鏈上之名稱被查找或執行
 
-- 規則:(1)broker 層:clientId、topic 為與 Object.prototype 同名之字串(`__proto__`、`constructor` 等)時 broker 不崩潰,靠 aedes >= 1.1.3(GHSA-52qw-whmv-87c5),故 `package.json` 之 aedes 下限須 `>=1.2.0`;(2)應用層:函數名稱來自網路,只有 `opt.funcs` 之 own key 白名單(`keys(opt.funcs)` 經 `arrHas`)內者可執行,白名單外(含 Object.prototype 同名者)回 `{ err: 'can not find function' }`(固定詞彙,不含函數名稱,見 R16).
+- 規則:(1)broker 層:clientId、topic 為與 Object.prototype 同名之字串(`__proto__`、`constructor` 等)時 broker 不崩潰,靠 aedes >= 1.1.3(GHSA-52qw-whmv-87c5);`package.json` 之 aedes 下限須 `>=2.1.0`(另含 GHSA-7rcr-g932-x8pv、GHSA-mc7q-4fqm-xcc7、GHSA-c2x5-2w4r-hm72、GHSA-pxv9-wgpm-p888 之修補);(2)應用層:函數名稱來自網路,只有 `opt.funcs` 之 own key 白名單(`keys(opt.funcs)` 經 `arrHas`)內者可執行,白名單外(含 Object.prototype 同名者)回 `{ err: 'can not find function' }`(固定詞彙,不含函數名稱,見 R16).
 - 盤點:Grep `arrHas(funcs`(站點全集 1 處,`execFunction`);`package.json` 之 aedes 範圍.
 - 判準:已套.
 - 測試:`api-protokeys`(12 個名稱各一案 + 函數名稱案 + 存活案).修前紅:對 aedes 0.51.0 執行同一探測,12/12 於 CONNECT 即 `TypeError: this.clients[client.id].close is not a function`(結果記於 `sgud/exp/experience.md`).
@@ -86,7 +86,7 @@
 
 ### R14 通道授權:使用者端只能訂閱字面通道,只能發布到自己訂閱之通道
 
-- 規則:(1)訂閱只准字面通道(`topic|`字首、其後非空、不含`+`與`#`),其餘各主題 SUBACK 回 128 且連線不中斷(`authorizeSubscribe` 回 `(null, null)`);核准者記入該連線自己之集合(`channels`:以 aedes 連線物件為鍵之 `WeakMap`,不以 `client.id` 為鍵,同 id 之後續連線不承接,連線物件回收即清除);(2)發布(含遺囑訊息)只准到該連線核准集合內之通道,其餘 `authorizePublish` 回錯(aedes 實測於此情形中斷該連線);遺囑訊息之 `client` 為 `null` 者一律拒絕;(3)送達前 `authorizeForward` 再以該連線核准集合檢查,涵蓋混合訂閱封包中被拒之主題與 `clean: false` 之殘留訂閱與離線佇列(aedes 對 `clean: false` 會把整個訂閱封包含被拒主題持久化,只有此道擋得住);(4)`clean: false` 由持久化還原之訂閱於 CONNACK 送出前執行,不核准,判準為 `client.connackSent === true`(不用 `client.connected`:`connected` 待離線佇列清空才為 true,其間使用者端實際送出之訂閱封包會被誤拒);(5)`publish` 事件以 `topic.startsWith('topic|')` 判定請求通道,不用 `indexOf`;(6)伺服器自己之回覆經 `aedes.publish`(無 client)發出,不經 `authorizePublish`;(7)取消訂閱(`unsubscribe` 事件)即自該連線之核准集合撤銷該通道,其後對該通道之發布被拒(核准以有效訂閱為依據);(8)保留訊息(`retain: true`)一律拒絕,即使發布到自己核准之通道(本套件之請求與回覆皆不保留,保留訊息會跨連線殘留並送給其後訂閱同一通道者).
+- 規則:(1)訂閱只准字面通道(`topic|`字首、其後非空、不含`+`與`#`),其餘各主題 SUBACK 回 128 且連線不中斷(`authorizeSubscribe` 回 `(null, null)`);核准者記入該連線自己之集合(`channels`:以 aedes 連線物件為鍵之 `WeakMap`,不以 `client.id` 為鍵,同 id 之後續連線不承接,連線物件回收即清除);(2)發布(含遺囑訊息)只准到該連線核准集合內之通道,其餘 `authorizePublish` 回錯(aedes 實測於此情形中斷該連線);遺囑訊息之 `client` 為 `null` 者一律拒絕;(3)送達前 `authorizeForward` 再以該連線核准集合檢查,涵蓋混合訂閱封包中被拒之主題與 `clean: false` 之殘留訂閱與離線佇列(aedes 2.x 只持久化核准之過濾式,還原時被拒者自持久化移除;本道為縱深,亦擋持久化層內既有之殘留);(4)`clean: false` 由持久化還原之訂閱於 CONNACK 送出前執行,不核准,判準為 `client.connackSent === true`(不用 `client.connected`:`connected` 待離線佇列清空才為 true,其間使用者端實際送出之訂閱封包會被誤拒);(5)`publish` 事件以 `topic.startsWith('topic|')` 判定請求通道,不用 `indexOf`;(6)伺服器自己之回覆經 `aedes.publish`(無 client)發出,不經 `authorizePublish`;(7)取消訂閱(`unsubscribe` 事件)即自該連線之核准集合撤銷該通道,其後對該通道之發布被拒(核准以有效訂閱為依據);(8)保留訊息(`retain: true`)一律拒絕,即使發布到自己核准之通道(本套件之請求與回覆皆不保留,保留訊息會跨連線殘留並送給其後訂閱同一通道者).
 - 盤點:Grep `authorizeSubscribe|authorizePublish|authorizeForward` 於 `src/WComorMqttServer.mjs`(站點全集:定義 3、傳入 `Aedes.createBroker` 3);Grep `chPrefix`(定義 1、`isChannel` 1、`publish` 事件 1);Grep `connackSent`(1 處);Grep `channels\.`(`approveChannel`、`revokeChannel` 與 `isApproved` 之 `get`/`set`/`delete`,皆以連線物件為鍵).
 - 判準:已套;三道授權各有只有它抓得到之案(見下測試).`authorizePublish` 內之 `isChannel(...)` 與 `isApproved` 互為備援(核准集合內只有字面通道),拿掉前者為等價變異;`publish` 事件之 `startsWith` 改 `indexOf` 於 `authorizePublish` 在位時為等價變異,須與 `authorizePublish` 成對移除才可觀察(`api-authorize` 之「請求內容不被當作請求執行」案).
 - 測試:`api-authorize`(TCP 與 WebSocket 各 17 案,共 34):單一非字面主題、帶萬用字元之通道、混合封包、未核准發布、取消訂閱後撤銷核准、遺囑訊息、保留訊息(發布到未核准與到自己核准之通道各一案)、`clean: false` 之還原訂閱與離線佇列、離線佇列清空期間之真訂閱(防誤拒)、同 id 接管、中段含 `topic|` 之主題、端到端之攻擊者與正常使用者.
@@ -113,11 +113,27 @@
 - 判準:已套.
 - 測試:`api-optcheck`(使用者端 8 案).
 
+## 二之二、資源上限與協定版本(2026-12-17 加入,aedes 2.x)
+
+### R18 每個連線之訂閱數上限(`opt.maxSubscriptions`)
+
+- 規則:(1)`Aedes.createBroker` 須傳 `maxSubscriptions`(aedes 之 0 為不限,不得傳 0 或不傳;GHSA-7rcr-g932-x8pv:單一 SUBSCRIBE 可含大量過濾式而全部登錄);(2)`opt.maxSubscriptions` 以 `rd.int('maxSubscriptions', 10, { min: 1 }, 'a positive integer')` 讀取,正整數(字串型整數亦可)採用,未給或給了而無效(含 0、負數、非整數)者取預設 10,不取不限(預設拒絕);(3)預設 10 之依據:本套件之使用者端每個連線只訂閱 1 個通道(`topic|<隨機id>`),10 留給自寫使用者端之餘裕且有界;(4)超出上限之行為由 aedes 決定,以測試釘住:超出者 SUBACK 128、連線不中斷、不核准(發布到該通道被拒);已訂閱者重訂不另占名額、UNSUBSCRIBE 釋出名額、被授權拒絕者不累積;同一封包內超出上限之判定早於授權、依封包順序計;(5)aedes 依序處理每個連線之 SUBSCRIBE/UNSUBSCRIBE,故 `authorizeSubscribe` 每條路徑(核准、拒絕、例外)皆須恰回呼一次,不得有不回呼之路徑,否則該連線之後續訂閱與讀取全部停滯;超出上限者不經該函數.
+- 盤點:Grep `maxSubscriptions` 於 `src/WComorMqttServer.mjs`(站點:宣告預設 1、`rd.int` 讀取 1、傳入 `Aedes.createBroker` 1,其餘為註解與 JSDoc);讀 `authorizeSubscribe` 本體:`callback(` 恰 1 處,位於 `try/catch` 之後,故所有路徑皆到達.
+- 判準:已套.
+- 測試:`api-limits`(TCP 與 WebSocket:上限與名額、`authorizeSubscribe` 各路徑後同連線之下一個訂閱仍被處理、被拒之訂閱不寫入持久訂閱;選項讀取).
+
+### R19 只接受 MQTT 3.1 與 3.1.1
+
+- 規則:`preConnect` 只放行 `packet.protocolVersion` 為 3 或 4 者,其餘以 `callback(Error, false)` 拒絕(aedes 中斷連線、不回 CONNACK、不呼叫 `authenticate`,錯誤只經 aedes 之 `connectionError` 事件,本套件未監聽,非 `'error'` 事件故不使行程結束);why:aedes 2.x 另接受 MQTT 5.0,其被拒之發布回 0x87 而不中斷連線,並有工作階段到期、遺囑延遲等機制,R14 之通道授權未以 MQTT 5.0 定義(預設拒絕);開放 MQTT 5.0 須先定義其授權與拒絕語意並補測試.
+- 盤點:Grep `preConnect` 於 `src/WComorMqttServer.mjs`(定義 1、傳入 `Aedes.createBroker` 1);Grep `protocolVersion` 於 `src/WComorMqttServer.mjs`(`preConnect` 內 1 處).
+- 判準:已套.
+- 測試:`api-limits`〈MQTT協定版本〉(TCP 與 WebSocket).
+
 ## 三、測試規則
 
 ### R20 測試埠:既有檔固定且各檔不同,新增檔以作業系統配發
 
-- 規則:既有測試檔之埠 >= 8000、寫死、不隨機、各檔互不重複;web port 為 nodejs port + 10(或明列).2026-12-15 新增之測試檔(`api-authorize`、`api-failsafe`、`api-optcheck`)不寫死埠,以 `test/tools/helper.mjs` 之 `getFreePorts`/`startServerFree`(逐一 `listen(0)` 取得埠後才一併關閉,故互不相同)取得;需要「埠被占用」之案,占用者須不帶主機位址監聽(Windows 上綁在 `127.0.0.1` 之埠不阻擋另一個不帶主機位址之綁定,反之亦然).用到使用者端之案例於結束時以 `closeClients()` 關閉(使用者端現有 `close()`),不再靠互異 port 迴避殘留;仍保持各案例互異 port.
+- 規則:既有測試檔之埠 >= 8000、寫死、不隨機、各檔互不重複;web port 為 nodejs port + 10(或明列).2026-12-15 起新增之測試檔(`api-authorize`、`api-failsafe`、`api-optcheck`、`api-limits`)不寫死埠,以 `test/tools/helper.mjs` 之 `getFreePorts`/`startServerFree`(逐一 `listen(0)` 取得埠後才一併關閉,故互不相同)取得;需要「埠被占用」之案,占用者須不帶主機位址監聽(Windows 上綁在 `127.0.0.1` 之埠不阻擋另一個不帶主機位址之綁定,反之亦然).用到使用者端之案例於結束時以 `closeClients()` 關閉(使用者端現有 `close()`),不再靠互異 port 迴避殘留;仍保持各案例互異 port.
 - 站點全集(nodejs/web):8210/8220(roundtrip)、8230/8240 與 8231/8241(restart)、8250/8260(protokeys)、8270/8280、8271/8281、8272/8282、8273/8283(auth)、8290/8300、8291/8301、8292/8302(lifecycle)、8310/8320、8311/8321、8312/8322、8313(無 server)、8314/8324(clientclose)、8330/8340、8331/8341(reject)、8350/8360、8351/8361(disconnect).`srv.mjs` 範例用 8080/8081/8090/8091,不與測試重疊.
 - 盤點:Grep `PORT|port:` 於 `test/`(寫死者之全集如上;新增檔以 Grep `getFreePorts|startServerFree` 應有站點,寫死之 `port:` 僅 `api-optcheck` 之界線案:65535 與 65526 於選項檢查階段即拒絕、不監聽;65525 會實際綁定 65525 與 65535,綁定失敗時只要不是 portWeb 範圍之拒絕即可;另「port 與 portWeb 皆未給」之預設值案實際綁定 8080 與 8090,被他行程占用時以啟動錯誤所指之埠為 8080 或 8090 為準).
 
@@ -135,3 +151,7 @@
 ### 單檔指令
 
 `npx mocha "test/api-<名>.test.mjs" --no-parallel --timeout 180000`(使用者端皆已可 `close()`,不需 `--exit`;全套 `npm test`).
+
+## 四、變更紀錄
+
+- 2026-12-17(aedes `^1.2.0` → `^2.1.0`):R01 之 `engines.node` 改 `>=22.19.0`;R04 之 aedes 下限改 `>=2.1.0`;R14(3) 依 aedes 2.x 之持久化行為改寫;新增 R18(`maxSubscriptions`,預設 10)與 R19(只接受 MQTT 3.1/3.1.1).破壞性變更:Node.js 需求提高;單一連線訂閱逾上限者得 SUBACK 128;其他協定版本之 CONNECT 由回 CONNACK 1 改為直接中斷(README〈Breaking changes〉).

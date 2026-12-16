@@ -2,16 +2,16 @@
 
 本檔記當前已開發功能之最新狀態(各功能做到哪裡、對應之規則帳本條目與測試檔、已知缺口與待辦、最近一次驗證或發布之版本),只記現況、不寫過程(過程見`sgud/exp/experience.md`).藍圖見`sgud/rule/rulebook.md`.
 
-## 版本(最近驗證:2026-12-15,Node.js v24.22.1)
+## 版本(最近驗證:2026-12-17,Node.js v24.22.1)
 
 | 項目 | 現況 |
 |---|---|
-| 套件版號 | 1.1.67(本輪未動;發布由使用者之流程執行) |
-| engines | `node >= 20`(aedes 1.x 之硬性需求) |
-| aedes | `^1.2.0`(安裝 1.2.0;0.51.x 有未修補之遠端 DoS 公告,0.x 無回補) |
-| aedes-server-factory | `^0.2.1`(只使用 `aedes.handle`,與 aedes 1.x 相容,由 `api-roundtrip` 之 ws 案例實測) |
-| mqtt | `^5.17.0`(安裝 5.17.0) |
-| wsemi | `^1.9.113`(安裝 1.9.113;`getOptReader`、`maskDiagErr`、`getDiagBriefErr`、`o2j`、`haskey` 等取自此版) |
+| 套件版號 | 1.1.69(本輪未動;發布由使用者之流程執行) |
+| engines | `node >=22.19.0`(aedes 2.x 之硬性需求) |
+| aedes | `^2.1.0`(安裝 2.1.0,附 `mqtt-packet` 10.0.0;低於 2.1.0 者有 R04、R18 所列之公告) |
+| aedes-server-factory | `^0.2.1`(只使用 `aedes.handle`,與 aedes 2.x 相容,TCP 與 WebSocket 入口由 `api-roundtrip`、`api-authorize`、`api-limits` 實測;其 WebSocket 伺服器用 `ws` 7.5.x) |
+| mqtt | `^5.17.0`(安裝 5.17.0;其解析伺服端資料之 `mqtt-packet` 為 9.x) |
+| wsemi | `^1.9.116`(安裝 1.9.116;`getOptReader`、`maskDiagErr`、`getDiagBriefErr`、`o2j`、`haskey` 等取自此版) |
 | 建置 | `dist/` 為發布時自動產製,本輪未動 |
 
 ## 功能
@@ -34,11 +34,13 @@
 | 使用者端 `close()` | 完成;冪等,取消重連計時器,結束連線,等待回覆之呼叫以 `W_COMOR_CLOSED` reject,close 後不再觸發回調 | R13 | `api-clientclose` |
 | 使用者端選項讀取與輸入序列化 | 完成;`opt` 以 `getOptReader` 各鍵只讀一次、不寫回呼叫端之 `opt`;輸入先 `o2j` 序列化,失敗以 `W_COMOR_INVALID_INPUT` reject;函數清單只採用本次 `getFuncs` 呼叫(以 `_id` 配對)之回覆,且須為陣列,只綁定其中非空字串之名稱(一般呼叫之回傳值即使形狀同函數清單亦不被採用) | R17 | `api-optcheck`,`api-reject` |
 | 以 Object.prototype 同名字串為 clientId/topic/函數名稱 | 不使 broker 崩潰(靠 aedes >= 1.1.3);裸名稱之訂閱被拒(SUBACK 128) | R04,R14 | `api-protokeys` |
+| 每連線訂閱數上限(`opt.maxSubscriptions`) | 完成;預設 10,給了而無效者取預設;超出者 SUBACK 128、不中斷連線、不核准 | R18 | `api-limits` |
+| MQTT 協定版本 | 完成;只接受 3.1 與 3.1.1,其餘(含 5.0)之 CONNECT 直接中斷、不呼叫 `authenticate` | R19 | `api-limits` |
 | Browser 端(UMD,mqtt.js over ws) | 以 Node 端 ws 連線之測試涵蓋通道;瀏覽器本身未測 | R01 | `api-roundtrip`(ws 案例) |
 
 ## 測試(`npm test`,mocha `--parallel`)
 
-案數於 2026-12-15 以 `mocha --dry-run` 盤點,共 144 案;全套實跑之結果見最近一輪之回報.
+案數共 171 案(2026-12-17);全套實跑之結果見最近一輪之回報.
 
 | 檔 | 案數 | 埠 | 驗證之行為 |
 |---|---|---|---|
@@ -52,22 +54,23 @@
 | `test/api-clientclose.test.mjs` | 5 | 8310/8320、8311/8321、8312/8322、8313(無 server)、8314/8324 | close 結束連線與冪等與 close 後呼叫;等待回覆者被 reject;以 `mock.timers` 驗重連計時器被取消;驗證被拒者可 close |
 | `test/api-disconnect.test.mjs` | 2 | 8350/8360、8351/8361 | 斷線期間呼叫立即 reject 且重連後不補送;等待回覆時停機 reject,函數之後完成不產生錯誤 |
 | `test/api-authorize.test.mjs` | 34(TCP 與 WS 各 17) | `listen(0)` | 訂閱(單一非字面、帶萬用字元、混合封包)、取消訂閱後撤銷核准、發布(未核准、遺囑、保留:含發布到自己核准之通道)、`clean: false` 之還原訂閱與離線佇列、離線佇列清空期間之真訂閱(防誤拒)、同 id 接管、中段含 `topic|` 之主題、端到端之攻擊者與正常使用者 |
+| `test/api-limits.test.mjs` | 27 | `listen(0)` | 訂閱數上限(TCP 與 WS)、`maxSubscriptions` 之選項讀取、`authorizeSubscribe` 各路徑後下一個訂閱仍被處理、被拒之訂閱不寫入持久訂閱、MQTT 協定版本(TCP 與 WS)、大型訊息不受封包大小限制 |
 | `test/api-failsafe.test.mjs` | 9 | `listen(0)` | 以子行程跑被測 server:`authenticate` 拋錯/拒絕/非 Promise、`onClientChange` 拋錯/reject/複本、`funLog` 自身失敗、啟動後 server 與 broker 之 error 事件、不合規之位元組(兩個 port)、各形狀之請求內容、啟動失敗維持 reject |
 | `test/api-optcheck.test.mjs` | 30(server 22、client 8) | `listen(0)` | `opt` 與各鍵之建構時檢查、`funcs` 與 `filterFuncs` 之處理、函數名稱、固定詞彙之回覆、使用者函數錯誤之遮罩、請求內容之位元組、使用者端之 `opt` 讀取與錯誤 |
 | `test/unit-consolesites.test.mjs` | 18 | — | `console` 站點掃描器之自測(盲點寫法各有正例、含 CRLF)與兩個原始檔之站點數 |
 | `test/tools/` | — | — | `helper.mjs`(事件記錄器、啟動輔助、`getFreePorts`/`startServerFree`、`closeClients`)、`protoAttack.mjs`、`rawMqtt.mjs`(原始 MQTT 編解碼)、`failChild.mjs`(失效安全之子行程場景)、`scanConsole.mjs`(站點掃描器) |
 
-變異驗證:各輪之紀錄見 `sgud/exp/experience.md`;2026-12-15 輪以主控之變異工具對兩個 src 檔跑自訂與機器變異,結果與處置見該輪回報.
+變異驗證:各輪之紀錄見 `sgud/exp/experience.md`;2026-12-15 輪以主控之變異工具對兩個 src 檔跑自訂與機器變異,結果與處置見該輪回報.2026-12-17 輪對本輪改動列跑 31 個變異,殺 28、存活 3 皆為等價(`preConnect` 之 `callback` 引數與錯誤訊息字串).
 
 ## 已知缺口與待辦(範圍外,未修)
 
 1. **回覆仍帶 `token` 與 `func`**:回覆沿用請求之 `_id`、`token`、`func` 鍵(線上格式,使用者端依 `_id` 配對);`token` 於通道上隨回覆出現,通道之保密性取決於其隨機 id(R14 已知限制).建議下一個次版本不再回傳 `token`.
 2. **通道 id 之隨機性**:使用者端之 `genID` 決定通道之不可猜測性,未強化(範圍外).
-3. **連線數與訂閱數無上限**:未設單一來源之連線數、訂閱數或封包大小之上限(範圍外,待使用者裁示).
+3. **連線數與封包大小無上限**:每個連線之訂閱數已設上限(R18),惟單一來源之連線數與封包大小(`maximumPacketSize` 未設,認證前即可送至 MQTT 之最大封包,與 aedes 1.x 時同)仍未設上限(待使用者裁示).
 4. **函數之錯誤訊息會傳給使用者端**:使用者函數之錯誤訊息經 `maskDiagErr` 遮蔽憑證樣式後原樣傳送(不含 stack),其餘文字由函數自行負責(README 已寫明).
 5. **`filterFuncs` 以 token 字串為單位**:每個請求都呼叫一次;函數昂貴者宜自行快取.
 6. `web.html`(開發用範例頁)仍載入 `mqtt@5.5.0`,未同步 README 之版本(非 README 範圍,未動).
 7. `test/all.test.mjs` 為佔位案,待決定保留或移除.
 8. **注入函數永不結算(`authenticate`、`filterFuncs`、`opt.funcs` 之函數)無逾時**:該次呼叫在使用者端永遠等待;`authenticate` 永不結算時,該連線卡在握手,伺服端 `close()` 亦不完成(改前版同,於 `tmp` 以原始 TCP 連線實測:8 秒內 `close()` 未結算).是否加逾時與預設值待裁示(範圍外).
 9. **使用者端初始化失敗時建構之 Promise 維持未決**:首次 `getFuncs` 失敗、被拒訂閱(SUBACK 128 經 mqtt.js 轉為錯誤)或首次函數清單到達前即 `close()`,皆經 `opt.error` 通知而 `pm` 不結算(README 與 `api-clientclose` 已明定,維持).
-10. **`clean: false` 之混合訂閱封包中被拒之主題仍隨整個封包寫入 broker 之持久訂閱**(aedes 之 subscribe handler 於該封包至少有一個核准之主題時,以整個 `packet.subscriptions` 呼叫 `addSubscriptions`):重連後之送達由 `authorizeForward` 擋下(`api-authorize` 釘住);離線期間是否替被拒之主題累積離線佇列(記憶體)未實測.是否禁止 `clean: false` 待裁示(範圍外).
+10. **`clean: false` 之持久工作階段仍可用**:aedes 2.x 只持久化核准之過濾式(還原時被拒者自持久化移除,`api-limits` 釘住),核准過之通道於該工作階段離線期間仍累積離線佇列(記憶體,本套件未設上限).是否禁止 `clean: false` 待裁示(範圍外).

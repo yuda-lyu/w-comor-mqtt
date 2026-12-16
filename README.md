@@ -19,6 +19,7 @@ A websocket communicator in nodejs and browser. Mapping functions from nodejs to
 - 不適用:接既有之外部MQTT broker,或做一般之MQTT發佈與訂閱(本套件只做函數呼叫)
 - 不適用:大檔切片上傳與串流下載,請用`w-converhp`
 - 不適用:使用端要接收伺服端廣播,請用`w-converws`或`w-conversi`
+- 不適用:使用端須以MQTT 5.0連線(只接受MQTT 3.1與3.1.1)
 
 ## API 一覽
 <!-- wpt:api:start -->
@@ -26,7 +27,7 @@ A websocket communicator in nodejs and browser. Mapping functions from nodejs to
 | 名稱 | 參數 | 說明 |
 | --- | --- | --- |
 | WComorMqttClient | opt, [opt.url], [opt.token], opt.open, opt.close, opt.error, opt.reconn, [opt.debug], [opt.funLog] | 建立MQTT使用者(Node.js與Browser)端物件 |
-| WComorMqttServer | [opt], [opt.port], [opt.portWeb], [opt.authenticate], [opt.filterFuncs], [opt.funcs], [opt.onClientChange], [opt.debug], [opt.funLog] | 建立MQTT伺服器 |
+| WComorMqttServer | [opt], [opt.port], [opt.portWeb], [opt.authenticate], [opt.filterFuncs], [opt.funcs], [opt.maxSubscriptions], [opt.onClientChange], [opt.debug], [opt.funLog] | 建立MQTT伺服器 |
 
 <!-- wpt:api:end -->
 
@@ -303,11 +304,21 @@ await client.close()
 await srv.close()
 ```
 
+## Upgrade notes: aedes 2.1
+
+The broker is built on `aedes` 2.1.x. It fixes the advisories GHSA-7rcr-g932-x8pv (a single connection could register any number of subscription filters), GHSA-mc7q-4fqm-xcc7 (a refused subscription could still receive QoS 1 messages), GHSA-c2x5-2w4r-hm72 (UNSUBSCRIBE amplification of `$SYS` messages) and GHSA-pxv9-wgpm-p888 (CPU exhaustion by fragmented packets, fixed by `mqtt-packet` 10).
+
+* **Node.js >= 22.19.0** is required (`aedes` 2.x); `package.json` declares `"node": ">=22.19.0"`.
+* **Subscriptions per connection are limited** (`opt.maxSubscriptions`, default `10`). `w-comor-mqtt-client` subscribes to one channel per connection, so the default does not affect it; the limit matters only for hand-written MQTT clients of this server. When a connection is at the limit, each further filter gets the failure code `128` in the SUBACK: the connection stays open, the filter is not granted, and publishing to that channel is refused. Subscribing again to a filter that is already subscribed takes no extra slot, `UNSUBSCRIBE` frees a slot, and filters refused by authorization do not count. Inside one packet the limit is applied before authorization, in packet order. A value that is not a positive integer (strings of digits are accepted, `0` is not) is replaced by the default; it does **not** mean unlimited.
+* **Protocol versions**: only MQTT 3.1 and 3.1.1 are accepted. `aedes` 2.x also speaks MQTT 5.0, where a refused publish keeps the connection open and sessions have expiry and will delay; the channel authorization of this server is defined for 3.1.x, so a CONNECT with any other protocol level is closed without a CONNACK and `authenticate` is not called (before, such a client got CONNACK return code `1`).
+* **Other limits**: the server does not set a packet size limit (`maximumPacketSize`), so large inputs keep working as before, and it does not limit the number of connections. Put that limit in front of the server if it is reachable by untrusted clients.
+* **`ws`**: the WebSocket port is served through `aedes-server-factory`, which depends on `ws` `^7.5.0`. `ws` 7.x up to 7.5.13 has the advisory GHSA-37g9-w4hg-h9qr (memory exhaustion through automatic pong replies). `7.5.14` and later fix it and are inside that range, so make sure your lockfile has one of them (`npm update ws`).
+
 ## Upgrade notes: aedes 1.x and mqtt 5.16
 
-The broker is now built on `aedes` 1.2.x (it fixes the remote DoS and resource exhaustion advisories GHSA-xxqp-5qx8-gj5q, GHSA-52qw-whmv-87c5, GHSA-5jvp-3p2v-5qgf and GHSA-p8r9-qf8w-p73r, which 0.x never received) and the client on `mqtt` 5.16.x.
+`aedes` 1.x fixes the remote DoS and resource exhaustion advisories GHSA-xxqp-5qx8-gj5q, GHSA-52qw-whmv-87c5, GHSA-5jvp-3p2v-5qgf and GHSA-p8r9-qf8w-p73r, which 0.x never received, and the client is on `mqtt` 5.x.
 
-* **Node.js**: `aedes` 1.x requires Node.js >= 20. The UMD files in `dist` load the ESM-only `aedes` with `require` (verified on Node.js 24), which relies on `require(esm)` support (enabled by default since Node.js 20.19 and 22.12) when using `w-comor-mqtt/dist/w-comor-mqtt-server.umd.js`.
+* **Node.js**: the UMD files in `dist` load the ESM-only `aedes` with `require` (verified on Node.js 24), which relies on `require(esm)` support (enabled by default since Node.js 20.19 and 22.12, so every Node.js version allowed by `engines` has it) when using `w-comor-mqtt/dist/w-comor-mqtt-server.umd.js`.
 * **`new WComorMqttServer(opt)` now returns a Promise** (aedes 1.x must be started asynchronously). It resolves to `{ port, portWeb, close }` once both ports are listening, and rejects if a port can not be listened (for example `EADDRINUSE`). Code that ignores the return value, like the example above, keeps working. To wait until the server is ready, close it, or handle a listening error:
 
 ```alias
@@ -319,7 +330,6 @@ await srv.close() //disconnect all clients and release both ports, safe to call 
 * **`close()` is new**: before, there was no way to stop the server. After `close()` the same ports can be used by a new `WComorMqttServer`; connected clients reconnect by themselves.
 * **`onClientChange` now also fires when a client disconnects**: the previous version listened to a misspelled event name (`clientDisconnected`, the real one is `clientDisconnect`), so it was only called when a client connected and `clients` never shrank.
 * **Slow clients are dropped**: `aedes` 1.x sets `drainTimeout` to 60000 ms by default (0 before), so a client whose socket stays blocked for 60 seconds is disconnected, then reconnects automatically.
-* **`engines`**: `package.json` declares `"node": "^20.19.0 || >=22.12.0"` (the Node.js versions where `require(esm)` is enabled by default, needed by the UMD files to load the ESM-only `aedes`).
 * **`mqtt` 5.16**: `w-comor-mqtt-client` never read the CONNACK back into its options, so the `mqtt` 5.16 changes (CONNACK no longer rewrites the caller's options, a refused CONNACK always closes the socket) need no change in your code. A client whose token is refused by `authenticate` receives `opt.error` with `Connection refused: Not authorized` (code 5) and stays unresolved. In a browser, load `mqtt` 5.x (the example above uses 5.16.1) instead of 3.x.
 
 ### Behavior changes of `w-comor-mqtt-server` and `w-comor-mqtt-client` calls
@@ -358,6 +368,14 @@ await client.close() //stop reconnecting, end the connection, reject waiting cal
 * If the client has not connected yet (for example the token was refused), the Promise stays pending after `close()`; it is not rejected.
 
 ## Breaking changes
+
+**Node.js, subscriptions and protocol versions** (`aedes` 2.1, see 〈Upgrade notes: aedes 2.1〉):
+
+| Situation | Before | Now |
+|---|---|---|
+| Node.js version | `^20.19.0 \|\| >=22.12.0` | `>=22.19.0` |
+| A connection subscribes to more than `opt.maxSubscriptions` filters (default 10) | All granted | The extra filters get `128` in the SUBACK and are not granted; the connection stays open |
+| A CONNECT with a protocol level other than MQTT 3.1 or 3.1.1 (for example MQTT 5.0) | CONNACK return code `1` | The connection is closed without a CONNACK |
 
 Each client talks to the server through its own channel (`topic|<random id>`, created by `w-comor-mqtt-client`). The broker now enforces that, and the server no longer trusts what a connection sends or what your injected functions return. The wire format (channel names, message fields, `W_COMOR_*` codes) is unchanged, so a client built with the previous version keeps working with the new server, and the new client with the previous server.
 

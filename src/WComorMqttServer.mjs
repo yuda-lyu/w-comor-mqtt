@@ -24,6 +24,10 @@ import isErr from 'wsemi/src/isErr.mjs'
  *
  * 通道授權: 每個使用者端連線只准訂閱字面通道(以'topic|'開頭且其後非空、不含'+'與'#'之主題)，其餘主題(如'#'、'+'、'$SYS/#'、'$share/g/#'、無此字首者)之訂閱被拒(該主題之SUBACK為失敗碼128，連線不中斷；'topic|+'、'topic|#'等不合MQTT主題過濾式文法者由aedes於文法檢查時整包拒絕並中斷連線)。核准之通道只記於該連線自己之核准集合，隨連線結束而清除，不以client id為鍵，故同id之後續連線不承接，而clean為false時由持久化還原之訂閱亦不核准(使用者端須於連線後重新訂閱)；只准發布(含遺囑訊息)到該連線核准集合內之通道，其餘發布與保留訊息(retain)被拒(aedes中斷該連線)，取消訂閱即撤銷該通道之核准；訊息送達時再檢查一次，不在該連線核准集合內之通道不送(涵蓋混合訂閱封包中被拒之主題與持久化佇列之殘留訊息)。故使用者端只收得到自己訂閱之通道，通道名稱為使用者端連線時隨機產生者，知道他人通道之字面名稱者仍可訂閱該通道
  *
+ * 訂閱數上限: 每個使用者端連線同時訂閱之相異過濾式至多opt.maxSubscriptions個(預設10)，超出者不核准，該主題之SUBACK為失敗碼128且連線不中斷；已訂閱之主題重新訂閱不另占名額，取消訂閱即釋出名額，被授權拒絕者未成為訂閱故不累積占用(同一封包內超出上限之判定早於授權，依封包順序計)。本套件之使用者端每個連線只訂閱一個通道。上限以連線計，不限制單一來源之連線數
+ *
+ * MQTT協定版本: 只接受MQTT 3.1與3.1.1(本套件之使用者端為3.1.1)，其餘版本(含MQTT 5.0)之CONNECT直接中斷連線而不回CONNACK，不呼叫authenticate
+ *
  * 使用者端傳來之訊息須為JSON物件，非物件者(如null、數字、字串、陣列)與無法解析者不處理；函數名稱須為非空字串且同時為opt.funcs之函數與該token可用者；函數reject或拋錯時，以{ err }(Error者另含name與code，訊息經wsemi maskDiagErr遮蔽憑證)與reject旗標回覆，使用者端之該次呼叫以該錯誤reject，被拒絕之值無法轉為訊息時err為'unknown error'；回覆之reject旗標只由本服務設定，不沿用請求所帶者；回覆內容無法序列化(如BigInt、循環參照)時改以{ err }與reject旗標回覆
  *
  * 伺服器端回覆之驗證失敗、找不到函數與輸出無法序列化之錯誤訊息為固定詞彙('can not authenticate token'、'can not find function'、'can not serialize output')，不含使用者端傳入之token與函數名稱，亦不含原生錯誤訊息
@@ -36,6 +40,7 @@ import isErr from 'wsemi/src/isErr.mjs'
  * @param {Function} [opt.authenticate] 輸入使用者身份認證函數，供伺服器端驗證之用，函數會傳入使用者端連線之token參數，回傳為Promise，resolve(true)為驗證通過，resolve(false)為驗證不通過，reject或拋錯視為驗證不通過，回傳非Promise者以其值之真假判定；連線時(CONNACK拒絕)與每則請求皆以同一判定。未給(undefined與null)則不驗證(全部通過)，給了而非函數者拒絕invalid opt.authenticate: must be a function(訊息固定、不含傳入之值，不改為不驗證)
  * @param {Function} [opt.filterFuncs] 輸入依token過濾可用函數名稱之函數，傳入(token, funcs)，funcs為全部函數名稱之複本，回傳為Promise，resolve為該token可用之函數名稱陣列；每次呼叫皆依該呼叫之token計算，過濾結果只對該token有效，且呼叫函數時亦以該結果驗證；reject、拋錯或回傳非陣列時，該次呼叫以錯誤回覆；未給(undefined與null)則全部函數皆可用，給了而非函數者拒絕invalid opt.filterFuncs: must be a function(訊息固定、不含傳入之值，不改為全部可用)
  * @param {Object} [opt.funcs={}] 輸入伺服器端供使用者端呼叫之函數物件，各key為函數名稱，對應value為函數本體(非函數者略過)。各函數之輸入需為單一物件，而各函數回傳皆為Promise，可通過resolve與reject回傳結果，預設{}
+ * @param {Integer} [opt.maxSubscriptions=10] 輸入每個使用者端連線可同時訂閱之過濾式數上限，須為正整數(字串型整數亦可)，預設10，未給或給了而無效(含0、負數、非整數)者取預設10而不取不限
  * @param {Function} [opt.onClientChange] 輸入使用者端連線數變更時之回呼函數，傳入(clients, opt)，clients為連線物件之複本，其拋錯或回傳被拒絕之Promise時不影響連線與請求，改交funLog回報(reason為'onClientChange')
  * @param {Boolean} [opt.debug=false] 輸入是否於opt出現非預期輸入時輸出警告，須恰為true才生效，預設false
  * @param {Function} [opt.funLog] 輸入警告與執行期失敗之輸出函數，格式為(msg, { fn, reason, key })=>{}(執行期失敗之回報無key，見上)，其拋錯與回傳之rejection皆忽略，未給則用console.warn。opt無效之警告須opt.debug為true才輸出，執行期失敗之回報不受opt.debug影響
@@ -131,6 +136,7 @@ function WComorMqttServer(opt) {
     let fnFilter = null
     let fnClientChange = null
     let fnLog = null
+    let maxSubscriptions = 10
     let optFuncs = null
     let funcs = [] //全部可用函數名稱(只含自有且為函數之鍵), 僅於下方try內賦值一次, 之後不再改動(各token可用之函數另由getAllowedFuncs依token取得)
     try {
@@ -157,6 +163,9 @@ function WComorMqttServer(opt) {
 
         //fnLog, 回報執行期失敗之出口: opt.funLog為函數則交之, 否則console.warn(與opt.debug之警告同一出口, 但不以debug為條件)
         fnLog = rd.read('funLog')
+
+        //maxSubscriptions, 每個連線可同時訂閱之過濾式數上限, 未給或給了而無效(含0)者取預設值而非不限(aedes之0為不限)
+        maxSubscriptions = rd.int('maxSubscriptions', maxSubscriptions, { min: 1 }, 'a positive integer')
 
         //funcs
         optFuncs = rd('funcs', null, isobj, 'an object', 'none')
@@ -257,7 +266,7 @@ function WComorMqttServer(opt) {
     }
 
 
-    //aedes, aedes 1.x須經Aedes.createBroker非同步建立, 於core內賦值
+    //aedes, aedes 1.x起須經Aedes.createBroker非同步建立, 於core內賦值
     let aedes = null
 
 
@@ -331,7 +340,21 @@ function WComorMqttServer(opt) {
     }
 
 
+    //preConnect, 只接受MQTT 3.1與3.1.1(protocolVersion 3與4), 其餘版本於驗證前直接中斷連線(不回CONNACK): aedes 2.x另接受MQTT 5.0, 其發布被拒時回0x87而不中斷連線, 且有工作階段到期與遺囑延遲等機制, 本服務之通道授權未以MQTT 5.0定義, 故不開放(預設拒絕)
+    function preConnect(client, packet, callback) {
+        let v = get(packet, 'protocolVersion')
+        if (v === 3 || v === 4) {
+            callback(null, true)
+        }
+        else {
+            callback(new Error('unsupported protocol version'), false)
+        }
+    }
+
+
     //authorizeSubscribe, 只准訂閱字面通道且僅限使用者端實際送出之訂閱封包; 被拒者以(null, null)回覆, 該主題之SUBACK為失敗碼128且連線不中斷
+    //每條路徑(核准, 被拒, 出錯)皆呼叫callback: aedes依序處理同一連線之SUBSCRIBE與UNSUBSCRIBE, 不回呼即擋住該連線之後續封包
+    //超出opt.maxSubscriptions之過濾式由aedes直接回失敗碼, 不經本函數(故亦不核准)
     //clean為false時由持久化還原之訂閱於CONNACK送出前執行(client.connackSent不為true), 不核准(不承接前一連線之訂閱, 同id接手者亦然);
     //使用者端實際送出之訂閱封包只在CONNACK送出後才被處理(aedes於connackSent為true前將封包排隊), 故以connackSent為判準, 不以connected(connected於CONNACK送出後, 待離線佇列清空才為true, 其間送達之訂閱封包若以之判定會被誤拒)
     function authorizeSubscribe(client, sub, callback) {
@@ -680,6 +703,8 @@ function WComorMqttServer(opt) {
                     })
 
             },
+            preConnect,
+            maxSubscriptions,
             authorizeSubscribe,
             authorizePublish,
             authorizeForward,
