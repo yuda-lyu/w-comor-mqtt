@@ -1,11 +1,11 @@
 import assert from 'assert'
 import mqtt from 'mqtt'
-import { startServer, startClient, closeClients, waitUntil, withTimeout } from './tools/helper.mjs'
+import { startServerFree, startClient, closeClients, waitUntil, withTimeout } from './tools/helper.mjs'
 
 
-//本檔固定port: 8210(nodejs用), 8220(web用, ws), 不與其他測試檔重複
-const PORT = 8210
-const PORT_WEB = PORT + 10
+//本檔之port(nodejs用PORT, web用PORT_WEB即ws)於before執行時由作業系統配發(getFreePorts), 不寫死
+let PORT = null
+let PORT_WEB = null
 
 
 //spec: 本套件為以MQTT溝通前後端並映射函數之RPC套件(CLAUDE.md), 使用者端取得伺服器端函數之映射並可呼叫
@@ -15,7 +15,7 @@ describe('api-roundtrip: 連線與函數映射之往返', function() {
     let slog = null
 
     before(async function() {
-        let r = await startServer(PORT, {
+        let r = await startServerFree({
             //filterFuncs: 依token過濾可用函數, 對應opt.filterFuncs之jsdoc
             filterFuncs: function(token, funcs) {
                 return Promise.resolve(funcs.filter(function(v) {
@@ -25,6 +25,8 @@ describe('api-roundtrip: 連線與函數映射之往返', function() {
         })
         srv = r.srv
         slog = r.log
+        PORT = r.port
+        PORT_WEB = r.portWeb
     })
 
     after(async function() {

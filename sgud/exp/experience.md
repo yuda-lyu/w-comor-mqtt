@@ -76,3 +76,17 @@
 4. **持久化行為改變**:2.x 只持久化核准之過濾式,還原時被拒者自持久化移除(1.2.0 會寫入整個封包);`clean: false` 之相關說明須依版本重核.
 5. **`preConnect` 拒絕不回 CONNACK**:回錯即中斷連線,錯誤只經 `connectionError`(非 `'error'`,不監聽不會使行程結束).
 6. **`ws` 公告**:升版時一併跑 `npm audit --omit=dev`;伺服端之 WebSocket 埠經 `aedes-server-factory` 用 `ws` 7.x,其修正版在其 `^7.5.0` 範圍內,更新 lockfile 即可,不需換套件.
+
+## 2026-12-20 持久化方法之拒絕(R23、R24)
+
+1. **aedes 2.1.0 未接 reject 之持久化呼叫只有 `connect.js` `storeWill` 之 `delWill`**(逐一 Grep `persistence\.`);包裝時先查各呼叫處是否取用回傳值(`delWill` 皆不取用,回 `undefined`).
+2. **斷線時 aedes 先取消全部訂閱再發布遺囑**:本套件於 `unsubscribe` 撤銷核准,故 clean session 連線之遺囑發布一律被拒(自己通道亦然);`clean: false` 之連線 aedes 不發 `unsubscribe` 事件(`lib/handlers/unsubscribe.js` `completeUnsubscribe`),核准留著,遺囑照發——寫「遺囑行為」之敘述或測試時兩種工作階段分開驗,只驗預設值會得到不成立之「一律」.
+3. **`waitUntil` 原只收同步判定式**(`while (!fn())`):傳 `async` 函式恆為真而立即通過(同日已改為 `await fn()`,async 判定式可直接傳入,見下節).
+4. **子行程之等待上限(`log.wait` 預設 30 秒)與變異工具之每次逾時相同時,被殺之變異記為逾時**:重跑加 `--timeout-min 90`.
+
+## 2026-12-20 測試埠改為空埠、`waitUntil` 等待結算值
+
+1. **寫死之埠失敗時長得像程式缺陷**:他行程只綁 `127.0.0.1` 佔住 web port 時,Windows 允許被測 server 再綁不帶主機位址之同埠(啟動成功),`close()` 後連線卻仍連得上占用者——`api-lifecycle`「close 釋放 port」案以斷言失敗呈現,而非 `EADDRINUSE`.重現法:另一行程 `listen(埠, '127.0.0.1')` 後跑該檔(舊版 3 過 1 敗,取空埠版 4 過).
+2. **占用與可綁之關係**(本機探針,Node.js v24.22.1):占用者綁 `127.0.0.1` 時,萬用位址與 `::1` 仍可綁、`127.0.0.1` 得 `EADDRINUSE`;占用者綁萬用位址時,`127.0.0.1` 與 `::1` 仍可綁、萬用位址得 `EADDRINUSE`.故「能綁成功」不代表該埠只有自己在聽,亦不能以「`127.0.0.1` 可再綁」證明某埠已釋放(改以不帶主機位址綁定或連線得 `ECONNREFUSED` 判定).
+3. **`listen(0)` 不配發占用中之埠**(上列三種占用者各取 20000 次,0 次取到),取空埠不需另做連線檢查.
+4. **改共用等待輔助後,先寫「原本會誤過」之案並看它紅**:`unit-helper` 以 async 恆假、第 3 次才真、拒絕三案對舊版跑得 3 敗(1 過為同步案),改後 4 過.

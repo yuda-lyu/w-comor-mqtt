@@ -129,17 +129,36 @@
 - 判準:已套.
 - 測試:`api-limits`〈MQTT協定版本〉(TCP 與 WebSocket).
 
+## 二之三、持久化讀取之失敗(2026-12-20 加入)
+
+### R23 保留訊息之讀取失敗須於本套件內接手
+
+- 規則:(1)broker 建立後、兩個 port 開始監聽之前,包裝 `aedes.persistence` 之 `createRetainedStreamCombi` 與 `createRetainedStream`,對回傳之串流掛 `'error'` 監聽器,以 `report('broker', 'retained stream', err)` 回報,不得吞掉;(2)該次訂閱之保留訊息中止送達,訂閱本身照常;不改 `node_modules`.why:aedes 2.1.0 `lib/handlers/subscribe.js` 以 `stream.pipe()` 取用該串流而不監聽來源之 `'error'`,讀取失敗即 `uncaughtException` 使行程結束.現行為記憶體持久化且拒收保留訊息(R14 第 8 項),正常運作下沒有可讀之保留訊息,本條為預防;深層通道名到不了該讀取(aedes 之 `maxTopicLevels` 100 先行拒絕並中斷該連線).
+- 盤點:Grep `createRetainedStream` 於 `src/WComorMqttServer.mjs`(站點:包裝迴圈 1 處,兩個方法名);Grep `createRetainedStream` 於 `node_modules/aedes/lib/`(aedes 之呼叫站點,升版時核對,2.1.0 為 `handlers/subscribe.js` 之 `createRetainedStreamCombi` 1 處).
+- 判準:已套.
+- 測試:`api-retained-error`(T-RET-01 主題匹配器拋錯、T-RET-02 `close()` 後讀取才失敗,皆以子行程斷言離開碼與回報內容;T-RET-03 兩個方法之正常回傳與失敗回報).改動行變異 9/9 被殺.
+- 未涵蓋:`delWill` 之拒絕見 R24.
+
+### R24 刪除舊遺囑之拒絕須於本套件內接手
+
+- 規則:broker 建立後、兩個 port 開始監聽之前,包裝 `aedes.persistence.delWill`,接住後以 `report('broker', 'will deletion', err)` 回報(不得吞掉)並回傳 `undefined`;成功時回傳值照原.不改 `node_modules`.why:aedes 2.1.0 `lib/handlers/connect.js` `storeWill` 於每個 CONNECT 以 `delWill(client).finally(...)` 刪舊遺囑而無 `catch`,拒絕即 `unhandledRejection` 使行程結束.記憶體持久化現行不會拒絕,本條為預防.回傳 `undefined` 之依據:aedes 各呼叫處皆不取用 `delWill` 之回傳值(與「無舊遺囑」同).
+- 盤點:Grep `delWill` 於 `src/WComorMqttServer.mjs`(站點:包裝 1 處);Grep `delWill\(` 與 `\.finally\(` 於 `node_modules/aedes/`(升版時核對各呼叫是否取用回傳值、是否接 reject;2.1.0 僅 `connect.js` 一處未接).
+- 判準:已套.
+- 測試:`api-will-error`(T-WILL-01 CONNECT 時拒絕、T-WILL-02 `close()` 後才拒絕,皆以子行程斷言離開碼與回報內容;T-WILL-03 回傳值與回報;T-WILL-04 正常路徑照舊).改動行變異全部被殺(含逾時重跑).
+- 已知限制(既有行為,與本條無關):clean session 之連線斷線時 aedes 先移除訂閱(觸發 `unsubscribe`,本套件撤銷核准,R14)才發布遺囑,故其遺囑一律被 `authorizePublish` 拒絕;`clean: false` 之連線 aedes 不發 `unsubscribe` 事件,核准未撤銷,發往其已訂閱通道之遺囑仍會發布.現行為已載於 README 通道授權表與 JSDoc(2026-12-20 裁示不改行為);`clean: false` 是否一併使遺囑不發布待裁示.
+
 ## 三、測試規則
 
-### R20 測試埠:既有檔固定且各檔不同,新增檔以作業系統配發
+### R20 測試埠:一律取空埠,不寫死
 
-- 規則:既有測試檔之埠 >= 8000、寫死、不隨機、各檔互不重複;web port 為 nodejs port + 10(或明列).2026-12-15 起新增之測試檔(`api-authorize`、`api-failsafe`、`api-optcheck`、`api-limits`)不寫死埠,以 `test/tools/helper.mjs` 之 `getFreePorts`/`startServerFree`(逐一 `listen(0)` 取得埠後才一併關閉,故互不相同)取得;需要「埠被占用」之案,占用者須不帶主機位址監聽(Windows 上綁在 `127.0.0.1` 之埠不阻擋另一個不帶主機位址之綁定,反之亦然).用到使用者端之案例於結束時以 `closeClients()` 關閉(使用者端現有 `close()`),不再靠互異 port 迴避殘留;仍保持各案例互異 port.
-- 站點全集(nodejs/web):8210/8220(roundtrip)、8230/8240 與 8231/8241(restart)、8250/8260(protokeys)、8270/8280、8271/8281、8272/8282、8273/8283(auth)、8290/8300、8291/8301、8292/8302(lifecycle)、8310/8320、8311/8321、8312/8322、8313(無 server)、8314/8324(clientclose)、8330/8340、8331/8341(reject)、8350/8360、8351/8361(disconnect).`srv.mjs` 範例用 8080/8081/8090/8091,不與測試重疊.
-- 盤點:Grep `PORT|port:` 於 `test/`(寫死者之全集如上;新增檔以 Grep `getFreePorts|startServerFree` 應有站點,寫死之 `port:` 僅 `api-optcheck` 之界線案:65535 與 65526 於選項檢查階段即拒絕、不監聽;65525 會實際綁定 65525 與 65535,綁定失敗時只要不是 portWeb 範圍之拒絕即可;另「port 與 portWeb 皆未給」之預設值案實際綁定 8080 與 8090,被他行程占用時以啟動錯誤所指之埠為 8080 或 8090 為準).
+- 規則:(1)測試啟動被測 server 用之埠一律於執行時向作業系統取得:`test/tools/helper.mjs` 之 `startServerFree`(取得並啟動)或 `getFreePorts`(只取得;逐一 `listen(0)` 後才一併關閉,故互不相同);`startServer(port, extra)` 須同時給 `port` 與 `extra.portWeb`(不給即拋錯,避免被測物取未確認可用之預設 `port + 10`).(2)「關閉後以同埠再啟動」之案,取得一次後於案內重用.(3)子行程(`test/tools/*Child.mjs`)不自行寫死埠,由父行程取得後以引數或情境參數傳入.(4)需要「埠被占用」之案,占用者須不帶主機位址監聽.(5)用到使用者端之案例於結束時以 `closeClients()` 關閉.
+- 緣由:寫死之埠可能被他行程占用.Windows 上只綁 `127.0.0.1` 或 `::1` 之占用者不阻擋不帶主機位址之綁定(2026-12-20 實測),被測 server 啟動成功而客戶端連到占用者,案例以斷言失敗呈現(例:「close 後應拒絕連線」卻連得上),不是啟動錯誤.`listen(0)` 不配發占用中之埠(同日以占用者綁 `127.0.0.1`、`::1`、萬用位址三種各取 20000 次,0 次取到),故取空埠即可避開.
+- 刻意保留之固定值(全在 `api-optcheck`,受測對象即埠號之檢查與預設值):無效值清單與 65535、65526(於選項檢查階段即拒絕、不監聽);65525(實際綁定 65525 與 65535,驗「預設 portWeb = port + 10」之上界;綁定失敗時只要不是 portWeb 範圍之拒絕即可);「port 與 portWeb 皆未給」之預設值案實際綁定 8080 與 8090(被他行程占用時以啟動錯誤所指之埠為 8080 或 8090 為準);`opt.url` 無效案之警告字串含預設 URL `mqtt://localhost:8080`(該客戶端會嘗試連線該埠後即關閉).範例 `srv.mjs` 之固定埠不屬測試.
+- 盤點:Grep `localhost:[0-9]|127\.0\.0\.1:[0-9]|[Pp]ort(Web)?['"]?\s*[:=]\s*[0-9]|PORT[A-Z0-9_]*\s*=\s*[0-9]|listen\(\s*[1-9]|occupy\(\s*[0-9]|startServer\(\s*[0-9]` 於 `test/`,命中只能是上列 `api-optcheck` 之 4 處(65535、65525、65526、預設 URL;預設值 8080/8090 之斷言以陣列或 `strictEqual` 寫,不在此樣式內,另 Grep `\b80[89]0\b`).判準:已套.
 
 ### R21 以事件同步,不以固定延時同步
 
-- 規則:重連、斷線等時序以使用者端回調事件(`open/close/error/reconn`)與 server 之 `onClientChange`/`authenticate` 為同步點(`test/tools/helper.mjs` 之 `createEventLog().wait`);「映射已重綁」以函數參照改變為可觀察條件(`waitUntil`);重連計時器之取消以 `mock.timers`(虛擬時間 `tick`)與 `clearTimeout` spy 斷言;逾時上限僅為防懸置,使用載入時取得之真實計時器(`helper.mjs` 之 `realSetTimeout`),不受 `mock.timers` 影響.
+- 規則:重連、斷線等時序以使用者端回調事件(`open/close/error/reconn`)與 server 之 `onClientChange`/`authenticate` 為同步點(`test/tools/helper.mjs` 之 `createEventLog().wait`);「映射已重綁」以函數參照改變為可觀察條件(`waitUntil`,判定函數可為 async,以結算之值為準;由 `unit-helper` 釘住);重連計時器之取消以 `mock.timers`(虛擬時間 `tick`)與 `clearTimeout` spy 斷言;逾時上限僅為防懸置,使用載入時取得之真實計時器(`helper.mjs` 之 `realSetTimeout`),不受 `mock.timers` 影響.
 - 盤點:Grep `setTimeout|sleep` 於 `test/*.test.mjs`(應無站點;`test/tools/helper.mjs` 內之 `setTimeout` 為防懸置與輪詢間隔).
 
 ### R22 `node:test` 之 `mock` 須明確還原計時器
@@ -154,4 +173,7 @@
 
 ## 四、變更紀錄
 
+- 2026-12-20:R20 改為「一律取空埠,不寫死」(原:既有檔固定埠、新增檔由作業系統配發);R21 之 `waitUntil` 改為等待判定函數之結算值(原:async 判定之 Promise 恆為真而立即放行),新增 `test/unit-helper.test.mjs`.只改測試,`src/` 行為不變.
+- 2026-12-20:新增 R24(`delWill` 之拒絕改以 `report` 回報,原為 `unhandledRejection`;正常斷線之拒絕原靜默,現回報一次);非破壞性.新增 `test/api-will-error.test.mjs`、`test/tools/willChild.mjs`(埠由 `getFreePorts` 取得).
+- 2026-12-20:新增 R23(保留訊息之讀取失敗改以 `report` 回報,原為 `uncaughtException`);非破壞性,正常之發布、訂閱與函數呼叫行為不變.新增 `test/api-retained-error.test.mjs`、`test/tools/retainedChild.mjs`(埠由 `getFreePorts` 取得).
 - 2026-12-17(aedes `^1.2.0` → `^2.1.0`):R01 之 `engines.node` 改 `>=22.19.0`;R04 之 aedes 下限改 `>=2.1.0`;R14(3) 依 aedes 2.x 之持久化行為改寫;新增 R18(`maxSubscriptions`,預設 10)與 R19(只接受 MQTT 3.1/3.1.1).破壞性變更:Node.js 需求提高;單一連線訂閱逾上限者得 SUBACK 128;其他協定版本之 CONNECT 由回 CONNACK 1 改為直接中斷(README〈Breaking changes〉).

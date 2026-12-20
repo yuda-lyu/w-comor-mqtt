@@ -1,9 +1,9 @@
 import assert from 'assert'
-import { startServer, startClient, closeClients, waitUntil, withTimeout } from './tools/helper.mjs'
+import { startServer, startServerFree, startClient, closeClients, waitUntil, withTimeout } from './tools/helper.mjs'
 
 
-//本檔固定port: 案例A為8230/8240, 案例B為8231/8241, 不與其他測試檔重複
-//各案例結束時以closeClients關閉使用者端(停止其重連計時器), 兩案例仍各用不同port, 互不影響
+//本檔之port皆於各案例執行時由作業系統配發(getFreePorts), 不寫死; 重啟者於案內重用同一組port
+//各案例結束時以closeClients關閉使用者端(停止其重連計時器), 兩案例各取一組port, 互不影響
 //
 //同步方式: 以使用者端之open/close/reconn/error回調事件為同步點(startClient之log), 不以固定延時等待
 //使用者端斷線後固定5秒才重連(src/WComorMqttClient.mjs reconn), 故各案例耗時約5至10秒
@@ -18,10 +18,8 @@ describe('api-restart: broker關閉後重啟, 使用者端自動重連並可再�
     }
 
     it('A: 關閉broker後立即重啟, 使用者端偵測斷線後自動重連, 原映射物件可再呼叫', async function() {
-        const PORT = 8230
-
-        let s1 = await startServer(PORT)
-        let c = startClient(`mqtt://localhost:${PORT}`, 'tok-restart-a')
+        let s1 = await startServerFree()
+        let c = startClient(`mqtt://localhost:${s1.port}`, 'tok-restart-a')
         let wo = await withTimeout(c.pm, 15000, 'client funcs')
 
         //spec: 重啟前可呼叫
@@ -34,7 +32,7 @@ describe('api-restart: broker關閉後重啟, 使用者端自動重連並可再�
         await c.log.wait('close', 1)
 
         //重啟(同一組port), 使用者端於reconn計時後重連
-        let s2 = await startServer(PORT)
+        let s2 = await startServer(s1.port, { portWeb: s1.portWeb })
         await c.log.wait('open', 2)
         await waitRebind(wo, 'add', oldAdd)
 
@@ -50,10 +48,8 @@ describe('api-restart: broker關閉後重啟, 使用者端自動重連並可再�
     })
 
     it('B: broker停機期間使用者端重連失敗仍持續重連, 重啟後恢復並可再呼叫', async function() {
-        const PORT = 8231
-
-        let s1 = await startServer(PORT)
-        let c = startClient(`mqtt://localhost:${PORT}`, 'tok-restart-b')
+        let s1 = await startServerFree()
+        let c = startClient(`mqtt://localhost:${s1.port}`, 'tok-restart-b')
         let wo = await withTimeout(c.pm, 15000, 'client funcs')
         assert.strictEqual(await withTimeout(wo.group.mul({ p1: 6, p2: 7 }), 10000, 'mul before'), 42)
         let oldMul = wo.group.mul
@@ -65,7 +61,7 @@ describe('api-restart: broker關閉後重啟, 使用者端自動重連並可再�
         await c.log.wait('close', 2)
         assert.strictEqual(c.log.count('open'), 1, '停機期間不應有open')
 
-        let s2 = await startServer(PORT)
+        let s2 = await startServer(s1.port, { portWeb: s1.portWeb })
         await c.log.wait('open', 2)
         await waitUntil(function() {
             return wo.group.mul !== oldMul

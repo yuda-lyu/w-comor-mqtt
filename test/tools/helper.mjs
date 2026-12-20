@@ -67,10 +67,11 @@ export function createEventLog() {
 
 /**
  * 等待條件成立, 條件為被測物可觀察之狀態(例如函數映射已重新綁定), 輪詢間隔僅影響偵測延遲, 不是斷言之一部分
+ * fn可為async函數(以結算之值判定, 拒絕即向外拋出); ms不中斷尚未結算之判定
  */
 export async function waitUntil(fn, label, ms = 30000) {
     let t = Date.now()
-    while (!fn()) {
+    while (!(await fn())) {
         if (Date.now() - t > ms) {
             throw new Error(`timeout waiting until: ${label}`)
         }
@@ -120,7 +121,7 @@ export function makeFuncs() {
 
 /**
  * 啟動伺服器, 回傳{ srv, log }, log記錄onClientChange之使用者端數量(type='clients')與authenticate收到之token(type='token')
- * port與portWeb(port+10)由各測試檔寫死且互不相同, 不隨機
+ * port與extra.portWeb皆須給(取自getFreePorts, 不寫死); 供關閉後以同一組port再啟動之案使用, 只啟動一次者用startServerFree
  */
 export async function startServer(port, extra = {}) {
     let log = createEventLog()
@@ -128,9 +129,11 @@ export async function startServer(port, extra = {}) {
     //extra.verify(token)回傳true/false決定是否通過驗證, 預設全過
     let { verify, ...rest } = extra
 
+    //未給portWeb時被測物取預設port+10, 該port未經確認可用, 故視為測試寫法錯誤
+    assert.ok(Number.isInteger(port) && Number.isInteger(rest.portWeb), 'startServer requires port and portWeb')
+
     let srv = await new WComorMqttServer({
         port,
-        portWeb: port + 10,
         funcs: makeFuncs(),
         authenticate: function(token) {
             log.push('token', token)
@@ -148,6 +151,7 @@ export async function startServer(port, extra = {}) {
 /**
  * 取得n個可用之port: 逐一以listen(0)由作業系統配發, 取得後關閉再回傳(夾具用, 不寫死, 見skill: 測試內部之夾具伺服器首選listen(0))
  * 各port於取得時同時被占用(取完才一併關閉), 故回傳之n個port互不相同
+ * Windows上作業系統不配發他行程占用中之port(不論占用者綁於127.0.0.1, ::1或萬用位址); 寫死之port則可能被只綁127.0.0.1之他行程占用而被測物仍啟動成功
  */
 export async function getFreePorts(n = 2) {
     let servers = []

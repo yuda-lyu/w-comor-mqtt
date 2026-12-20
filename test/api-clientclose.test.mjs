@@ -1,9 +1,9 @@
 import assert from 'assert'
 import { mock } from 'node:test'
-import { startServer, startClient, closeClients, createEventLog, makeFuncs, withTimeout } from './tools/helper.mjs'
+import { startServerFree, getFreePorts, startClient, closeClients, createEventLog, makeFuncs, withTimeout } from './tools/helper.mjs'
 
 
-//本檔固定port: 8310/8320(案例1), 8311/8321(案例2), 8312/8322(案例3), 8313/8323(案例4), 8314/8324(案例5), 不與其他測試檔重複
+//本檔之port皆於各案例執行時由作業系統配發(getFreePorts), 不寫死
 
 
 //flush, 讓已排入之事件與微任務執行完畢(不是等待時間)
@@ -76,9 +76,8 @@ describe('api-clientclose: 關閉使用者端', function() {
     })
 
     it('close結束連線: 伺服器端登錄之使用者端歸零, 重複呼叫為同一個Promise, 之後之呼叫以W_COMOR_CLOSED reject', async function() {
-        const PORT = 8310
-        let s = await startServer(PORT)
-        let c = startClient(`mqtt://localhost:${PORT}`, 'tok-close-1')
+        let s = await startServerFree()
+        let c = startClient(`mqtt://localhost:${s.port}`, 'tok-close-1')
         let wo = await withTimeout(c.pm, 15000, 'client funcs')
         assert.strictEqual(await withTimeout(wo.add({ p1: 1, p2: 2 }), 10000, 'add before close'), 3)
         assert.deepStrictEqual(s.log.datas('clients'), [1])
@@ -107,7 +106,6 @@ describe('api-clientclose: 關閉使用者端', function() {
     })
 
     it('close使等待回覆之呼叫以W_COMOR_CLOSED reject', async function() {
-        const PORT = 8311
         let gate = null
         let entered = createEventLog()
         let funcs = makeFuncs()
@@ -117,8 +115,8 @@ describe('api-clientclose: 關閉使用者端', function() {
                 gate = resolve
             })
         }
-        let s = await startServer(PORT, { funcs })
-        let c = startClient(`mqtt://localhost:${PORT}`, 'tok-close-2')
+        let s = await startServerFree({ funcs })
+        let c = startClient(`mqtt://localhost:${s.port}`, 'tok-close-2')
         let wo = await withTimeout(c.pm, 15000, 'client funcs')
 
         //呼叫送達伺服器端函數(等待回覆中), 以事件同步
@@ -143,12 +141,11 @@ describe('api-clientclose: 關閉使用者端', function() {
 
     it('close取消斷線重連計時器: 伺服器停機使用者端離線後close, 即使時間經過亦不再觸發reconn與連線', async function() {
         //以node:test之mock.timers取代setTimeout(只影響被測物之計時器; 本檔之防懸置計時器為載入時取得之真實計時器), 以tick推進虛擬時間, 不實際等待
-        const PORT = 8312
         await withMockTimers(async function(spy) {
 
             //伺服器與使用者端皆於模擬計時器下建立(其內部計時器皆為模擬者, 才能被clearTimeout取消, 不會殘留真實計時器使行程延後結束)
-            let s = await startServer(PORT)
-            let c = startClient(`mqtt://localhost:${PORT}`, 'tok-close-3')
+            let s = await startServerFree()
+            let c = startClient(`mqtt://localhost:${s.port}`, 'tok-close-3')
             await withTimeout(c.pm, 15000, 'client funcs')
 
             //伺服器停機, 使用者端離線(close回調), 此時被測物以setTimeout排入斷線重連
@@ -174,7 +171,8 @@ describe('api-clientclose: 關閉使用者端', function() {
     })
 
     it('伺服器不存在時close同樣停止重連(連線尚未成功之使用者端)', async function() {
-        const PORT = 8313
+        //取得後即釋放之port, 其上無伺服器監聽
+        let [PORT] = await getFreePorts(1)
         await withMockTimers(async function(spy) {
 
             //伺服器不存在, 連線被拒, 被測物離線後排入斷線重連
@@ -208,13 +206,12 @@ describe('api-clientclose: 關閉使用者端', function() {
 
     it('驗證被拒之使用者端可close, 伺服器端不登錄', async function() {
         //spec: 驗證不通過之使用者端(Promise未決)仍可經其close關閉
-        const PORT = 8314
-        let s = await startServer(PORT, {
+        let s = await startServerFree({
             verify: function() {
                 return false
             },
         })
-        let c = startClient(`mqtt://localhost:${PORT}`, 'bad')
+        let c = startClient(`mqtt://localhost:${s.port}`, 'bad')
         await c.log.wait('error', 1)
         await withTimeout(c.pm.close(), 10000, 'close')
         assert.strictEqual(s.log.count('clients'), 0)

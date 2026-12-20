@@ -2,7 +2,6 @@ import readline from 'readline'
 import net from 'net'
 import http from 'http'
 import WComorMqttServer from '../../src/WComorMqttServer.mjs'
-import { getFreePorts } from './helper.mjs'
 
 
 /**
@@ -11,7 +10,7 @@ import { getFreePorts } from './helper.mjs'
  * 只掛unhandledRejection收集器(計數), 使未處理之拒絕可被斷言為0而不是直接終止行程
  *
  * 用法: node failChild.mjs '<JSON情境>'
- * 情境: { auth: 'multi'|'ok', occ: 'none'|'throw'|'reject'|'mutate', log: 'collect'|'throw'|'reject' }
+ * 情境: { port, portWeb, auth: 'multi'|'ok', occ: 'none'|'throw'|'reject'|'mutate', log: 'collect'|'throw'|'reject' }, port與portWeb由父行程以getFreePorts取得
  * 協定: 每行輸出前綴'@@ '者為JSON協定訊息(ready, reply), 其餘為被測物自身之輸出(父行程另存供斷言)
  * stdin指令(每行一個JSON): { id, cmd: 'stats'|'emit'|'stop', arg }
  */
@@ -130,10 +129,7 @@ function snapshot() {
 }
 
 
-let [port, portWeb] = await getFreePorts(2)
-
-//getFreePorts自己建立之探測用server不是被測物之server, 取得port後清掉已攔取者
-servers.length = 0
+let { port, portWeb } = scn
 let opt = { port, portWeb, funcs, onClientChange, funLog }
 if (scn.auth === 'multi') {
     opt.authenticate = authenticate

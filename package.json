@@ -1,6 +1,6 @@
 {
   "name": "w-comor-mqtt",
-  "version": "1.1.73",
+  "version": "1.1.74",
   "description": "以MQTT溝通前後端並映射函數之RPC套件",
   "main": "dist/w-comor-mqtt-server.umd.js",
   "engines": {

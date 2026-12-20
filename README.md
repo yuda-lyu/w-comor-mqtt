@@ -304,6 +304,11 @@ await client.close()
 await srv.close()
 ```
 
+## Fixes (server, versions after 1.1.73)
+
+* A failed read of retained messages while a client subscribes no longer ends the process. `aedes` does not listen for errors on that read; the server now does, reports it through `opt.funLog` (or `console.warn`) with `reason` `'broker'`, and the subscription itself stays in effect. This server keeps the broker in memory and refuses retained messages, so there is normally nothing to read: the handler is a precaution.
+* A failed removal of an old will message no longer ends the process. On every connection `aedes` removes the stored will of that `clientId` and does not handle a failure of that step; the server now does, reports it through `opt.funLog` (or `console.warn`) with `reason` `'broker'`, and the connection goes on as usual. A failure at a normal disconnect, which used to be silent, is reported the same way. With the in-memory broker of this server the step does not fail, so this is a precaution too.
+
 ## Upgrade notes: aedes 2.1
 
 The broker is built on `aedes` 2.1.x. It fixes the advisories GHSA-7rcr-g932-x8pv (a single connection could register any number of subscription filters), GHSA-mc7q-4fqm-xcc7 (a refused subscription could still receive QoS 1 messages), GHSA-c2x5-2w4r-hm72 (UNSUBSCRIBE amplification of `$SYS` messages) and GHSA-pxv9-wgpm-p888 (CPU exhaustion by fragmented packets, fixed by `mqtt-packet` 10).
@@ -386,6 +391,7 @@ Each client talks to the server through its own channel (`topic|<random id>`, cr
 | A connection subscribes to a literal channel (`topic|` plus a non-empty text, no `+` or `#`) | Granted for that connection only |
 | A connection subscribes to anything else (`#`, `+`, `$SYS/#`, `topic|+`, `topic|a/#`, a bare `topic|`, topics without the `topic|` prefix) | That topic gets the failure code `128` in the SUBACK; the connection stays open and its other topics in the same packet are not affected |
 | A connection publishes (including a will message) to a channel it did not subscribe to itself, or publishes a retained message (even to its own channel) | Refused; the broker closes that connection (requests and replies are never retained) |
+| The will message of a connection | **Never published for a clean session** (the MQTT default, and what `w-comor-mqtt-client` uses): when the connection drops, its subscriptions are removed, which revokes the channel grant, before the will is published, so the will is refused, even one addressed to its own channel. With `clean: false` the grant is not revoked at disconnect, so a will addressed to a channel that connection had subscribed to is published. Do not rely on will messages with this server |
 | A message is delivered | Checked again against the channels that connection was granted, so a mixed subscription packet or the stored subscriptions of a `clean: false` session never deliver other connections' messages |
 | A reconnect with the same client id | Nothing is inherited: a stored subscription is not granted again, the client has to subscribe again (`w-comor-mqtt-client` always does) |
 | A connection unsubscribes from a channel | The grant for that channel is removed; publishing to it is refused afterwards |

@@ -56,7 +56,7 @@ function waitEvent(em, ev) {
  * 對指定broker以name作為clientId與topic(主題為'topic|'加name)進行: 連線, 同clientId再連線(接管), 訂閱, 發佈, 取消訂閱, 未訂閱即取消訂閱(此步驟之主題為name本身)
  * 回傳各步驟觀察值, 供測試依spec斷言; 本函數不斷言
  *
- * @param {String} url broker網址, 例如'mqtt://localhost:8250'
+ * @param {String} url broker網址, 例如'mqtt://localhost:<port>'
  * @param {String} name 與Object.prototype同名之字串
  * @param {String} suffix 供第三個使用者端clientId用之後綴, 避免與其他案例重複
  * @returns {Promise} resolve為觀察值物件

@@ -2,11 +2,11 @@ import assert from 'assert'
 import net from 'net'
 import mqtt from 'mqtt'
 import WComorMqttServer from '../src/WComorMqttServer.mjs'
-import { startServer, withTimeout } from './tools/helper.mjs'
+import { startServer, startServerFree, getFreePorts, withTimeout } from './tools/helper.mjs'
 
 
-//本檔固定port: 8290/8300(案例1,2), 8291/8301(案例3), 8292/8302(案例4), 不與其他測試檔重複
-//本檔不使用WComorMqttClient(其無關閉介面), 只用原始mqtt連線並於案例內關閉, 故各案例可重用port
+//本檔之port皆於各案例執行時由作業系統配發(getFreePorts), 不寫死; 需以同一組port再啟動之案例於案內重用
+//本檔只用原始mqtt連線並於案例內關閉
 
 
 //tryConnect, 嘗試以TCP連線至本機port, resolve為{ ok, code }
@@ -44,15 +44,15 @@ function occupy(port) {
 describe('api-lifecycle: broker啟動與關閉', function() {
 
     it('close會中斷全部使用者端連線並釋放兩個port, 重複呼叫皆resolve', async function() {
-        let { srv } = await startServer(8290)
+        let { srv, port, portWeb } = await startServerFree()
 
         //啟動後兩個port皆可連線
-        assert.strictEqual((await tryConnect(8290)).ok, true)
-        assert.strictEqual((await tryConnect(8300)).ok, true)
+        assert.strictEqual((await tryConnect(port)).ok, true)
+        assert.strictEqual((await tryConnect(portWeb)).ok, true)
 
         //一個使用者端經nodejs port連線, 一個經web port(ws)連線
-        let c1 = await mqtt.connectAsync('mqtt://localhost:8290', { clientId: 'lc-node', reconnectPeriod: 0 })
-        let c2 = await mqtt.connectAsync('ws://localhost:8300', { clientId: 'lc-web', reconnectPeriod: 0 })
+        let c1 = await mqtt.connectAsync(`mqtt://localhost:${port}`, { clientId: 'lc-node', reconnectPeriod: 0 })
+        let c2 = await mqtt.connectAsync(`ws://localhost:${portWeb}`, { clientId: 'lc-web', reconnectPeriod: 0 })
         c1.on('error', function() {})
         c2.on('error', function() {})
         let closed1 = new Promise(function(resolve) {
@@ -75,16 +75,17 @@ describe('api-lifecycle: broker啟動與關閉', function() {
         assert.strictEqual(c2.connected, false)
 
         //兩個port皆已釋放
-        assert.strictEqual((await tryConnect(8290)).code, 'ECONNREFUSED')
-        assert.strictEqual((await tryConnect(8300)).code, 'ECONNREFUSED')
+        assert.strictEqual((await tryConnect(port)).code, 'ECONNREFUSED')
+        assert.strictEqual((await tryConnect(portWeb)).code, 'ECONNREFUSED')
     })
 
     it('close後可於同一組port再啟動並正常服務(onClientChange自新伺服器起算)', async function() {
-        let s1 = await startServer(8290)
+        let s1 = await startServerFree()
         await s1.srv.close()
 
-        let s2 = await startServer(8290)
-        let c = await mqtt.connectAsync('mqtt://localhost:8290', { clientId: 'lc-again', reconnectPeriod: 0 })
+        //以同一組port再啟動
+        let s2 = await startServer(s1.port, { portWeb: s1.portWeb })
+        let c = await mqtt.connectAsync(`mqtt://localhost:${s1.port}`, { clientId: 'lc-again', reconnectPeriod: 0 })
         c.on('error', function() {})
         await s2.log.wait('clients', 1)
         assert.deepStrictEqual(s2.log.datas('clients'), [1])
@@ -95,10 +96,11 @@ describe('api-lifecycle: broker啟動與關閉', function() {
     })
 
     it('nodejs port被占用: 啟動reject(EADDRINUSE), 原占用者不受影響', async function() {
-        let release = await occupy(8291)
+        let [port, portWeb] = await getFreePorts(2)
+        let release = await occupy(port)
         let err = null
         try {
-            await new WComorMqttServer({ port: 8291, portWeb: 8301, funcs: {} })
+            await new WComorMqttServer({ port, portWeb, funcs: {} })
         }
         catch (e) {
             err = e
@@ -107,18 +109,19 @@ describe('api-lifecycle: broker啟動與關閉', function() {
         assert.strictEqual(err.code, 'EADDRINUSE')
 
         //web port未被遺留占用
-        assert.strictEqual((await tryConnect(8301)).code, 'ECONNREFUSED')
+        assert.strictEqual((await tryConnect(portWeb)).code, 'ECONNREFUSED')
 
         //原占用者仍在
-        assert.strictEqual((await tryConnect(8291)).ok, true)
+        assert.strictEqual((await tryConnect(port)).ok, true)
         await release()
     })
 
     it('web port被占用: 啟動reject(EADDRINUSE), 已開啟之nodejs port被釋放不殘留', async function() {
-        let release = await occupy(8302)
+        let [port, portWeb] = await getFreePorts(2)
+        let release = await occupy(portWeb)
         let err = null
         try {
-            await new WComorMqttServer({ port: 8292, portWeb: 8302, funcs: {} })
+            await new WComorMqttServer({ port, portWeb, funcs: {} })
         }
         catch (e) {
             err = e
@@ -127,10 +130,10 @@ describe('api-lifecycle: broker啟動與關閉', function() {
         assert.strictEqual(err.code, 'EADDRINUSE')
 
         //nodejs port已釋放, 且可由新伺服器取得
-        assert.strictEqual((await tryConnect(8292)).code, 'ECONNREFUSED')
+        assert.strictEqual((await tryConnect(port)).code, 'ECONNREFUSED')
         await release()
-        let s = await new WComorMqttServer({ port: 8292, portWeb: 8302, funcs: {} })
-        assert.strictEqual((await tryConnect(8292)).ok, true)
+        let s = await new WComorMqttServer({ port, portWeb, funcs: {} })
+        assert.strictEqual((await tryConnect(port)).ok, true)
         await s.close()
     })
 

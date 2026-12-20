@@ -15,9 +15,10 @@ import { openRaw, openChannel, callRaw, encPublish, encConnect, encDisconnect } 
 const CHILD = path.join(path.dirname(fileURLToPath(import.meta.url)), 'tools', 'failChild.mjs')
 
 
-//startChild, 啟動子行程並提供指令通道; exited為子行程結束後之離開碼(Promise)
-function startChild(scn) {
-    let cp = spawn(process.execPath, [CHILD, JSON.stringify(scn)], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
+//startChild, 以作業系統配發之port啟動子行程並提供指令通道; exited為子行程結束後之離開碼(Promise)
+async function startChild(scn) {
+    let [port, portWeb] = await getFreePorts(2)
+    let cp = spawn(process.execPath, [CHILD, JSON.stringify({ ...scn, port, portWeb })], { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
     let out = ''
     let err = ''
     let buf = ''
@@ -160,7 +161,7 @@ describe('api-failsafe: 遠端輸入與注入函數之結果不使伺服器行�
 
     it('authenticate拋錯, 拒絕, 回傳非Promise: 連線(CONNACK)與每則請求皆視為驗證失敗或依其值之真假, 不懸置, 不結束行程, 不輸出原生錯誤文字', async function() {
         //spec: authenticate同步拋錯或拒絕視為驗證失敗; 非Promise之回傳以其值之真假判定; 連線時與每則請求同一判定
-        child = startChild({ auth: 'multi' })
+        child = await startChild({ auth: 'multi' })
         let info = await child.ready
 
         //CONNACK: 各形狀之authenticate(username即token)
@@ -203,7 +204,7 @@ describe('api-failsafe: 遠端輸入與注入函數之結果不使伺服器行�
     for (let occ of ['throw', 'reject']) {
         it(`onClientChange${occ === 'throw' ? '拋錯' : '回傳被拒絕之Promise'}: 不影響連線與請求, 不結束行程, 改交funLog(reason為onClientChange), 回報不含原生錯誤文字`, async function() {
             //spec: onClientChange拋錯或拒絕不使行程結束, 失敗交funLog回報
-            child = startChild({ occ })
+            child = await startChild({ occ })
             let info = await child.ready
             let c = await open(info)
             assert.strictEqual(c.ack.returnCode, 0)
@@ -234,7 +235,7 @@ describe('api-failsafe: 遠端輸入與注入函數之結果不使伺服器行�
 
     it('onClientChange傳入之clients為複本: 回呼改動傳入之陣列, 不影響伺服器內部之連線清單(其後之回報數量仍正確)', async function() {
         //spec: onClientChange收到之clients為連線物件之複本
-        child = startChild({ occ: 'mutate' })
+        child = await startChild({ occ: 'mutate' })
         let info = await child.ready
         let a = await open(info)
         let b = await open(info)
@@ -251,7 +252,7 @@ describe('api-failsafe: 遠端輸入與注入函數之結果不使伺服器行�
     it('funLog本身拋錯或回傳被拒絕之Promise: 被忽略, 不結束行程, 不產生未處理之拒絕', async function() {
         //spec: funLog之拋錯與回傳之rejection皆忽略
         for (let log of ['throw', 'reject']) {
-            child = startChild({ occ: 'throw', log })
+            child = await startChild({ occ: 'throw', log })
             let info = await child.ready
             let c = await open(info)
             assert.strictEqual((await call(c.s, c.ch, { token: 'ok', func: 'add', input: { p1: 1, p2: 1 } })).output, 2)
@@ -267,7 +268,7 @@ describe('api-failsafe: 遠端輸入與注入函數之結果不使伺服器行�
 
     it('啟動後server之error事件(node與web兩個port)與broker之error, clientError, connectionError事件: 不結束行程, server與broker之error交funLog回報, 其後呼叫仍正常', async function() {
         //spec: 啟動後server之error事件, aedes之clientError, connectionError, error事件皆不使行程結束
-        child = startChild({})
+        child = await startChild({})
         let info = await child.ready
         let c = await open(info)
         assert.strictEqual(c.ack.returnCode, 0)
@@ -302,7 +303,7 @@ describe('api-failsafe: 遠端輸入與注入函數之結果不使伺服器行�
 
     it('兩個port收到不合規之位元組(隨機位元組, 錯誤標頭, 殘缺封包, 不合HTTP, 升級後不合規之框): 不結束行程, 其後兩個port之呼叫皆正常', async function() {
         //spec: 不合規之位元組不使行程結束
-        child = startChild({})
+        child = await startChild({})
         let info = await child.ready
 
         let tcpChunks = [
@@ -363,7 +364,7 @@ describe('api-failsafe: 遠端輸入與注入函數之結果不使伺服器行�
 
     it('各種形狀之請求內容(非物件JSON, 非JSON, 缺欄位, 型別錯誤, 函數拋錯或拒絕): 不結束行程, 回覆不含原生錯誤文字與憑證, 不產生未處理之拒絕, 其後之請求仍正常', async function() {
         //spec: 使用者端傳來之訊息須為JSON物件, 非物件者與無法解析者不處理; 函數reject或拋錯以{ err, name, code }與reject旗標回覆, 錯誤訊息經maskDiagErr遮蔽憑證
-        child = startChild({})
+        child = await startChild({})
         let info = await child.ready
         let c = await open(info)
 
@@ -426,11 +427,11 @@ describe('api-failsafe: 遠端輸入與注入函數之結果不使伺服器行�
         assert.ok(res.err, 'must reject when the port is in use')
         assert.strictEqual(res.err.code, 'EADDRINUSE')
 
-        //第一個port已被釋放(失敗時關閉已綁定者)
+        //第一個port已被釋放(失敗時關閉已綁定者); 不帶主機位址綁定, 與伺服器同為全部位址: 綁127.0.0.1者可與仍佔用之全部位址監聽並存, 無鑑別力
         let probe = net.createServer()
         await new Promise(function(resolve, reject) {
             probe.once('error', reject)
-            probe.listen(p1, '127.0.0.1', resolve)
+            probe.listen(p1, resolve)
         })
         await new Promise(function(resolve) {
             probe.close(resolve)

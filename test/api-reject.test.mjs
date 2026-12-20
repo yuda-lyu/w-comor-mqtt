@@ -1,11 +1,10 @@
 import assert from 'assert'
 import mqtt from 'mqtt'
-import { startServer, startClient, closeClients, withTimeout } from './tools/helper.mjs'
+import { startServerFree, startClient, closeClients, withTimeout } from './tools/helper.mjs'
 
 
-//本檔固定port: 8330(nodejs用), 8340(web用), 不與其他測試檔重複
-const PORT = 8330
-const URL = `mqtt://localhost:${PORT}`
+//本檔之port皆於執行時由作業系統配發(getFreePorts), 不寫死; URL於第一組案例之before指定
+let URL = null
 
 
 //spec(src/WComorMqttServer.mjs, src/WComorMqttClient.mjs jsdoc): 各函數回傳為Promise, 可通過resolve與reject回傳結果
@@ -17,7 +16,7 @@ describe('api-reject: 伺服器端函數之拒絕與各種回傳值', function()
     let wo = null
 
     before(async function() {
-        let r = await startServer(PORT, {
+        let r = await startServerFree({
             funcs: {
                 'rejectErr': function() {
                     let err = new RangeError('range boom')
@@ -62,6 +61,7 @@ describe('api-reject: 伺服器端函數之拒絕與各種回傳值', function()
             },
         })
         srv = r.srv
+        URL = `mqtt://localhost:${r.port}`
         let c = startClient(URL, 'tok-reject')
         wo = await withTimeout(c.pm, 15000, 'client funcs')
     })
@@ -196,13 +196,12 @@ describe('api-reject: filterFuncs拒絕時使用者端收到錯誤', function() 
 
     it('getFuncs時filterFuncs reject: 使用者端opt.error收到W_COMOR_REMOTE_ERROR(不靜默等待)', async function() {
         //spec: 伺服器端處理請求時之拒絕以reject回覆, 使用者端取得函數之流程亦同
-        const PORT2 = 8331
-        let s = await startServer(PORT2, {
+        let s = await startServerFree({
             filterFuncs: function() {
                 return Promise.reject(new Error('filter boom'))
             },
         })
-        let c = startClient(`mqtt://localhost:${PORT2}`, 'tok-filter')
+        let c = startClient(`mqtt://localhost:${s.port}`, 'tok-filter')
         await c.log.wait('error', 1)
         let err = c.log.datas('error')[0]
         assert.strictEqual(err.code, 'W_COMOR_REMOTE_ERROR')

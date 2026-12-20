@@ -1,9 +1,9 @@
 import assert from 'assert'
 import { mock } from 'node:test'
-import { startServer, startClient, closeClients, createEventLog, makeFuncs, waitUntil, withTimeout } from './tools/helper.mjs'
+import { startServer, startServerFree, startClient, closeClients, createEventLog, makeFuncs, waitUntil, withTimeout } from './tools/helper.mjs'
 
 
-//本檔固定port: 8350/8360(案例1), 8351/8361(案例2), 不與其他測試檔重複
+//本檔之port皆於各案例執行時由作業系統配發(getFreePorts), 不寫死; 停機後再啟動之案例於案內重用同一組port
 
 
 //flush, 讓已排入之事件與微任務執行完畢(不是等待時間)
@@ -35,15 +35,14 @@ describe('api-disconnect: 斷線時之呼叫', function() {
     })
 
     it('斷線期間之呼叫立即reject(不排隊), 該呼叫不被送出; 重連後恢復並可呼叫', async function() {
-        const PORT = 8350
         let executed = 0
         let funcs = makeFuncs()
         funcs.add = function({ p1, p2 }) {
             executed++
             return Promise.resolve(p1 + p2)
         }
-        let s1 = await startServer(PORT, { funcs })
-        let c = startClient(`mqtt://localhost:${PORT}`, 'tok-disc-1')
+        let s1 = await startServerFree({ funcs })
+        let c = startClient(`mqtt://localhost:${s1.port}`, 'tok-disc-1')
         let wo = await withTimeout(c.pm, 15000, 'client funcs')
         assert.strictEqual(await withTimeout(wo.add({ p1: 1, p2: 2 }), 10000, 'add before'), 3)
         assert.strictEqual(executed, 1)
@@ -67,7 +66,7 @@ describe('api-disconnect: 斷線時之呼叫', function() {
         assert.match(st.message, /disconnected/)
 
         //重啟, 使用者端重連, 映射重綁
-        let s2 = await startServer(PORT, { funcs })
+        let s2 = await startServer(s1.port, { portWeb: s1.portWeb, funcs })
         await c.log.wait('open', 2)
         await waitUntil(function() {
             return wo.add !== oldAdd
@@ -82,7 +81,6 @@ describe('api-disconnect: 斷線時之呼叫', function() {
     })
 
     it('等待回覆中伺服器停機: 該呼叫以W_COMOR_DISCONNECTED reject; 伺服器端函數之後才完成亦不產生未處理之錯誤', async function() {
-        const PORT = 8351
         let gate = null
         let entered = createEventLog()
         let funcs = makeFuncs()
@@ -92,8 +90,8 @@ describe('api-disconnect: 斷線時之呼叫', function() {
                 gate = resolve
             })
         }
-        let s = await startServer(PORT, { funcs })
-        let c = startClient(`mqtt://localhost:${PORT}`, 'tok-disc-2')
+        let s = await startServerFree({ funcs })
+        let c = startClient(`mqtt://localhost:${s.port}`, 'tok-disc-2')
         let wo = await withTimeout(c.pm, 15000, 'client funcs')
 
         //先掛上結果接收, 連線中斷時該呼叫即reject

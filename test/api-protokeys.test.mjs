@@ -1,13 +1,13 @@
 import assert from 'assert'
 import mqtt from 'mqtt'
-import { startServer, startClient, closeClients, withTimeout } from './tools/helper.mjs'
+import { startServerFree, startClient, closeClients, withTimeout } from './tools/helper.mjs'
 import { PROTO_NAMES, probeName } from './tools/protoAttack.mjs'
 import { connectRaw, subscribeRaw, encDisconnect } from './tools/rawMqtt.mjs'
 
 
-//本檔固定port: 8250(nodejs用), 8260(web用), 不與其他測試檔重複
-const PORT = 8250
-const URL = `mqtt://localhost:${PORT}`
+//本檔之port於before執行時由作業系統配發(getFreePorts), 不寫死
+let PORT = null
+let URL = null
 
 
 //spec: aedes GHSA-52qw-whmv-87c5(1.1.3修補)——單一封包以constructor/__proto__等為topic或clientId, 不得使broker崩潰(遠端DoS)
@@ -25,8 +25,10 @@ describe('api-protokeys: 以Object.prototype同名字串為clientId或topic不�
         //記錄行程內之未捕捉例外與未處理之Promise拒絕, broker崩潰於同行程內即表現為此二者
         process.on('uncaughtException', onCrash)
         process.on('unhandledRejection', onCrash)
-        let r = await startServer(PORT)
+        let r = await startServerFree()
         srv = r.srv
+        PORT = r.port
+        URL = `mqtt://localhost:${PORT}`
     })
 
     after(async function() {

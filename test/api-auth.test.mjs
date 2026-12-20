@@ -1,11 +1,10 @@
 import assert from 'assert'
 import mqtt from 'mqtt'
-import { startServer, startClient, closeClients, withTimeout } from './tools/helper.mjs'
+import { startServerFree, startClient, closeClients, withTimeout } from './tools/helper.mjs'
 
 
-//本檔固定port: 8270(nodejs用), 8280(web用), 不與其他測試檔重複
-const PORT = 8270
-const URL = `mqtt://localhost:${PORT}`
+//本檔之port皆於執行時由作業系統配發(getFreePorts), 不寫死; URL於第一組案例之before指定
+let URL = null
 
 
 //spec: opt.authenticate回傳resolve(true)為驗證通過, resolve(false)為驗證不通過(src/WComorMqttServer.mjs jsdoc)
@@ -15,13 +14,14 @@ describe('api-auth: 使用者身份驗證與依token過濾函數', function() {
     let slog = null
 
     before(async function() {
-        let r = await startServer(PORT, {
+        let r = await startServerFree({
             verify: function(token) {
                 return token !== 'bad'
             },
         })
         srv = r.srv
         slog = r.log
+        URL = `mqtt://localhost:${r.port}`
     })
 
     after(async function() {
@@ -79,8 +79,8 @@ describe('api-auth: 依token過濾函數, 各token互不影響', function() {
     const ALL = ['add', 'addHide', 'echo', 'group']
 
     it('低權限token先連, 高權限token後連: 兩者所見函數各自正確, 高權限可呼叫其函數', async function() {
-        const PORT2 = 8271
-        let s = await startServer(PORT2, { filterFuncs })
+        let s = await startServerFree({ filterFuncs })
+        const PORT2 = s.port
 
         let g = startClient(`mqtt://localhost:${PORT2}`, 'guest')
         let wog = await withTimeout(g.pm, 15000, 'guest funcs')
@@ -101,8 +101,8 @@ describe('api-auth: 依token過濾函數, 各token互不影響', function() {
     })
 
     it('高權限token先連, 低權限token後連: 兩者所見函數各自正確(不互相污染)', async function() {
-        const PORT2 = 8272
-        let s = await startServer(PORT2, { filterFuncs })
+        let s = await startServerFree({ filterFuncs })
+        const PORT2 = s.port
 
         let a = startClient(`mqtt://localhost:${PORT2}`, 'admin')
         let woa = await withTimeout(a.pm, 15000, 'admin funcs')
@@ -126,8 +126,8 @@ describe('api-auth: 依token過濾函數, 各token互不影響', function() {
 
     it('呼叫被該token過濾掉之函數被拒(不必先getFuncs), 過濾結果不影響其他token之呼叫', async function() {
         //spec: 預設拒絕(原則1)——該token不可用之函數, 以原始請求直接呼叫亦回can not find; 可用之token不受影響
-        const PORT2 = 8273
-        let s = await startServer(PORT2, { filterFuncs })
+        let s = await startServerFree({ filterFuncs })
+        const PORT2 = s.port
 
         async function rawCall(token, func) {
             let clientId = `raw-${token}-${func}`
