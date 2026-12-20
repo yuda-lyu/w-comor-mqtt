@@ -17,8 +17,8 @@ A websocket communicator in nodejs and browser. Mapping functions from nodejs to
 - 適用:要由程式停止伺服端(`close()`)與使用端(`client.close()`)
 - 不適用:同一伺服端上之使用端彼此不互信(例如不同權限之使用者共用):使用端只能訂閱與發布自己之通道,但通道之保密性取決於其隨機id,且通過`authenticate`之使用端皆可呼叫其可用之函數(見〈Breaking changes〉)
 - 不適用:接既有之外部MQTT broker,或做一般之MQTT發佈與訂閱(本套件只做函數呼叫)
-- 不適用:大檔切片上傳與串流下載,請用`w-converhp`
-- 不適用:使用端要接收伺服端廣播,請用`w-converws`或`w-conversi`
+- 不適用:大檔切片上傳與串流下載,請用`w-conver-hapi`
+- 不適用:使用端要接收伺服端廣播,請用`w-conver-ws`或`w-conver-socketio`
 - 不適用:使用端須以MQTT 5.0連線(只接受MQTT 3.1與3.1.1)
 
 ## API 一覽
