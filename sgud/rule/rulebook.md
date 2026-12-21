@@ -158,8 +158,10 @@
 
 ### R21 以事件同步,不以固定延時同步
 
-- 規則:重連、斷線等時序以使用者端回調事件(`open/close/error/reconn`)與 server 之 `onClientChange`/`authenticate` 為同步點(`test/tools/helper.mjs` 之 `createEventLog().wait`);「映射已重綁」以函數參照改變為可觀察條件(`waitUntil`,判定函數可為 async,以結算之值為準;由 `unit-helper` 釘住);重連計時器之取消以 `mock.timers`(虛擬時間 `tick`)與 `clearTimeout` spy 斷言;逾時上限僅為防懸置,使用載入時取得之真實計時器(`helper.mjs` 之 `realSetTimeout`),不受 `mock.timers` 影響.
-- 盤點:Grep `setTimeout|sleep` 於 `test/*.test.mjs`(應無站點;`test/tools/helper.mjs` 內之 `setTimeout` 為防懸置與輪詢間隔).
+- 規則:重連、斷線等時序以使用者端回調事件(`open/close/error/reconn`)與 server 之 `onClientChange`/`authenticate` 為同步點(`test/tools/helper.mjs` 之 `createEventLog().wait`);「映射已重綁」「持久化之狀態已改變(如遺囑紀錄已移除)」以可觀察之條件為準(`waitUntil`,判定函數可為 async,以結算之值為準;由 `unit-helper` 釘住;測試檔不自寫輪詢迴圈);重連計時器之取消以 `mock.timers`(虛擬時間 `tick`)與 `clearTimeout` spy 斷言;逾時上限僅為防懸置,使用載入時取得之真實計時器(`helper.mjs` 之 `realSetTimeout`),不受 `mock.timers` 影響.另兩類(2026-12-21 起):(1)「送出不合規位元組後等伺服器處理完」:本端 `halfClose()`(`test/tools/rawMqtt.mjs`,送完已寫入之位元組後送 FIN),以伺服器結束該連線(`closedPm`)為同步點(`api-failsafe` 之 `settle`),不等固定窗口;(2)「確認某事仍未發生」而無事件可等其不發生者:改等一個必然晚於該事件之事件,再斷言前者未發生——`api-optcheck` 之函數清單不採用案:假伺服器於函數清單回覆交付後再發布一則 QoS 1 之標記訊息(不含 `_id` 與 `output`,使用者端略過),以使用者端對它回送之 PUBACK 為同步點(同一連線依序處理,其前之回覆與綁定之微任務必已跑完),讓出一輪事件迴圈後才斷言映射仍未決.PUBACK 於持久化之 `outgoingClearMessageId` 以 `packet.cmd === 'puback'` 判定(aedes 2.1.0 之 `'ack'` 事件不帶被確認之封包,實測為 `undefined`;使用者端之請求以 QoS 2 回送給自己,其確認為 `pubcomp`,故 `puback` 只有該標記).此類案之 `finally` 須關閉使用者端,否則斷言失敗後行程不結束.
+- 盤點:Grep `-i` `setTimeout|setInterval|\bsleep\b|\bdelay\b|timers/promises|Atomics\.wait` 於 `test/`(`*.mjs`),2026-12-21 實跑 14 處、3 檔,皆為已套,刻意不套 0 處:`test/api-clientclose.test.mjs` 9 處(載入時原函數 `origSetTimeout` 1、還原 1、`mock.timers.enable` 1、`mock.method(globalThis, 'setTimeout')` 1,其餘 5 處為註解;虛擬時間,無真實等待);`test/tools/helper.mjs` 4 處(載入時取得之 `realSetTimeout` 宣告 1;防懸置上限 2:`createEventLog().wait`、`withTimeout`;`waitUntil` 之輪詢間隔 1,只影響偵測延遲,斷言不依其值);`test/tools/rawMqtt.mjs` 1 處(`waitFor` 之防懸置上限).`test/*.test.mjs` 除 `api-clientclose` 外應為 0 處(2026-12-21 前之 4 處:`api-failsafe` 兩處 300 毫秒之窗口、`api-optcheck` 一處 1.5 秒之窗口、`api-will-error` 一處 20 毫秒之輪詢,已依上列改寫).不計:`setImmediate`(讓出一輪事件迴圈,非時間;`api-clientclose`、`api-disconnect`、`api-optcheck`、`failChild.mjs`).命中數與上列不符時是盤點式或站點有變,須先查明.
+- 判準:已套(逐處見盤點);刻意不套 0 處.
+- 鑑別力(2026-12-21,改寫後各處之等待,詳見 `sgud/exp/experience.md` 同日條):移除被等待之事件來源(`settle` 不送 FIN、不發布標記、遺囑紀錄不移除)皆轉紅(逾時或 `waitUntil` 逾時);事件來源延遲 1 秒(伺服器 1 秒後才處理連線、標記 1 秒後才發布、遺囑 1 秒後才刪除)仍綠;使用者端改為採用非陣列之函數清單(`bindFuncs` 去掉 `isarr`)則新舊寫法皆紅.
 
 ### R22 `node:test` 之 `mock` 須明確還原計時器
 
@@ -173,6 +175,7 @@
 
 ## 四、變更紀錄
 
+- 2026-12-21:R21 盤點式改為含 `-i` 與 `setInterval|delay|timers/promises|Atomics.wait`,站點全集 14 處已逐處列出;測試之 4 處固定延時改為事件或條件同步(`api-failsafe` 兩處、`api-optcheck` 一處、`api-will-error` 一處,`rawMqtt.mjs` 新增 `halfClose()`).另補 README 與 JSDoc 兩條說明:正常 DISCONNECT 不發布遺囑(只有異常斷線才發布);`maxSubscriptions` 於同一 SUBSCRIBE 封包內被授權拒絕者仍先占用名額.`src/` 只改 JSDoc 註解,行為不變.
 - 2026-12-20:R20 改為「一律取空埠,不寫死」(原:既有檔固定埠、新增檔由作業系統配發);R21 之 `waitUntil` 改為等待判定函數之結算值(原:async 判定之 Promise 恆為真而立即放行),新增 `test/unit-helper.test.mjs`.只改測試,`src/` 行為不變.
 - 2026-12-20:新增 R24(`delWill` 之拒絕改以 `report` 回報,原為 `unhandledRejection`;正常斷線之拒絕原靜默,現回報一次);非破壞性.新增 `test/api-will-error.test.mjs`、`test/tools/willChild.mjs`(埠由 `getFreePorts` 取得).
 - 2026-12-20:新增 R23(保留訊息之讀取失敗改以 `report` 回報,原為 `uncaughtException`);非破壞性,正常之發布、訂閱與函數呼叫行為不變.新增 `test/api-retained-error.test.mjs`、`test/tools/retainedChild.mjs`(埠由 `getFreePorts` 取得).

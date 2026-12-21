@@ -787,13 +787,29 @@ describe('api-optcheck: 使用者端(WComorMqttClient)', function() {
     })
 
     //withFakeFuncsServer, 起一個只回覆getFuncs請求(回覆之函數清單由funcs指定, 只回覆一次)之假伺服器, 供fn(url)使用後關閉
+    //fn(url, acked): acked為Promise, 於使用者端確認收到「函數清單回覆之後所發布之標記訊息」時resolve(標記為QoS 1, 不含_id與output, 使用者端之訊息處理會略過它);
+    //同一連線依序處理, 使用者端回送標記之PUBACK時, 其前之函數清單回覆必已處理完(其後續之綁定為微任務, 亦已跑完), 供「不採用」類斷言作為必然晚於回覆之同步點
+    //確認之判定: aedes之'ack'事件不帶被確認之封包(實測為undefined), 故於持久化之outgoingClearMessageId(每個PUBACK與PUBCOMP皆經過)判定封包之cmd;
+    //使用者端訂閱為QoS 2, 其自己發布之請求會以QoS 2回送給它(確認為pubcomp), 故cmd為puback者只有標記(唯一之QoS 1訊息)
     async function withFakeFuncsServer(funcs, fn) {
+        const SENTINEL = 'funcs-reply-sentinel'
         let aedes = await Aedes.createBroker()
         let server = net.createServer(aedes.handle)
         let [p] = await getFreePorts(1)
         await new Promise(function(resolve) {
             server.listen(p, resolve)
         })
+        let resolveAcked = null
+        let acked = new Promise(function(resolve) {
+            resolveAcked = resolve
+        })
+        let clearMessageId = aedes.persistence.outgoingClearMessageId
+        aedes.persistence.outgoingClearMessageId = function(client, packet) {
+            if (packet.cmd === 'puback') {
+                resolveAcked()
+            }
+            return clearMessageId.apply(this, arguments)
+        }
         aedes.on('publish', function(packet, client) {
             if (!client || !packet.topic.startsWith('topic|')) {
                 return
@@ -807,10 +823,18 @@ describe('api-optcheck: 使用者端(WComorMqttClient)', function() {
                 payload: JSON.stringify({ _id: d._id, output: { sys: 'sys', funcs } }),
                 qos: 0,
                 retain: false,
-            }, function() {})
+            }, function() {
+                //回覆已交付該連線後才發布標記, 標記必在回覆之後送達
+                aedes.publish({
+                    topic: packet.topic,
+                    payload: SENTINEL,
+                    qos: 1,
+                    retain: false,
+                }, function() {})
+            })
         })
         try {
-            await fn(`mqtt://localhost:${p}`)
+            await fn(`mqtt://localhost:${p}`, acked)
         }
         finally {
             await new Promise(function(resolve) {
@@ -825,22 +849,27 @@ describe('api-optcheck: 使用者端(WComorMqttClient)', function() {
     it('伺服器回傳之函數清單非陣列(字串, 物件)者不採用: 不展開為函數, 映射之Promise維持未決', async function() {
         //spec: 伺服器端回傳之函數名稱清單須為陣列(字串'xyz'不得被展開為函數x, y, z)
         for (let funcs of ['xyz', { a: 1 }]) {
-            await withFakeFuncsServer(funcs, async function(url) {
+            await withFakeFuncsServer(funcs, async function(url, acked) {
                 let pm = new WComorMqttClient({ url, token: 'ok' })
+                let state = 'pending'
+                pm.then(function() {
+                    state = 'resolved'
+                }, function() {
+                    state = 'rejected'
+                })
 
-                //採用時映射會立即resolve(對照: 陣列者見下一案); 不採用時無事件可等, 只能等一段時間確認仍未決
-                let state = await Promise.race([
-                    pm.then(function() {
-                        return 'resolved'
-                    }),
-                    new Promise(function(resolve) {
-                        setTimeout(function() {
-                            resolve('pending')
-                        }, 1500)
-                    }),
-                ])
-                assert.strictEqual(state, 'pending', `funcs=${JSON.stringify(funcs)} must not be adopted`)
-                await pm.close()
+                //採用時映射會於處理函數清單回覆當下resolve(對照: 陣列者見下一案); 不採用時無事件可等其「未發生」,
+                //改等一個必然晚於該回覆之事件(使用者端確認收到回覆之後的標記訊息, 見withFakeFuncsServer), 再斷言映射仍未決; 逾時為防懸置上限
+                try {
+                    await withTimeout(acked, 15000, 'client acks the message published after the funcs reply')
+                    await new Promise(function(resolve) {
+                        setImmediate(resolve)
+                    })
+                    assert.strictEqual(state, 'pending', `funcs=${JSON.stringify(funcs)} must not be adopted`)
+                }
+                finally {
+                    await pm.close()
+                }
             })
         }
     })

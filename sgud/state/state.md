@@ -2,11 +2,11 @@
 
 本檔記當前已開發功能之最新狀態(各功能做到哪裡、對應之規則帳本條目與測試檔、已知缺口與待辦、最近一次驗證或發布之版本),只記現況、不寫過程(過程見`sgud/exp/experience.md`).藍圖見`sgud/rule/rulebook.md`.
 
-## 版本(最近驗證:2026-12-20,Node.js v24.22.1)
+## 版本(最近驗證:2026-12-21,Node.js v24.22.1)
 
 | 項目 | 現況 |
 |---|---|
-| 套件版號 | 1.1.73(本輪未動;發布由使用者之流程執行) |
+| 套件版號 | 1.1.75(本輪未動;發布由使用者之流程執行) |
 | engines | `node >=22.19.0`(aedes 2.x 之硬性需求) |
 | aedes | `^2.1.0`(安裝 2.1.0,附 `mqtt-packet` 10.0.0;低於 2.1.0 者有 R04、R18 所列之公告) |
 | aedes-server-factory | `^0.2.1`(只使用 `aedes.handle`,與 aedes 2.x 相容,TCP 與 WebSocket 入口由 `api-roundtrip`、`api-authorize`、`api-limits` 實測;其 WebSocket 伺服器用 `ws` 7.5.x) |
@@ -34,7 +34,7 @@
 | 使用者端 `close()` | 完成;冪等,取消重連計時器,結束連線,等待回覆之呼叫以 `W_COMOR_CLOSED` reject,close 後不再觸發回調 | R13 | `api-clientclose` |
 | 使用者端選項讀取與輸入序列化 | 完成;`opt` 以 `getOptReader` 各鍵只讀一次、不寫回呼叫端之 `opt`;輸入先 `o2j` 序列化,失敗以 `W_COMOR_INVALID_INPUT` reject;函數清單只採用本次 `getFuncs` 呼叫(以 `_id` 配對)之回覆,且須為陣列,只綁定其中非空字串之名稱(一般呼叫之回傳值即使形狀同函數清單亦不被採用) | R17 | `api-optcheck`,`api-reject` |
 | 以 Object.prototype 同名字串為 clientId/topic/函數名稱 | 不使 broker 崩潰(靠 aedes >= 1.1.3);裸名稱之訂閱被拒(SUBACK 128) | R04,R14 | `api-protokeys` |
-| 每連線訂閱數上限(`opt.maxSubscriptions`) | 完成;預設 10,給了而無效者取預設;超出者 SUBACK 128、不中斷連線、不核准 | R18 | `api-limits` |
+| 每連線訂閱數上限(`opt.maxSubscriptions`) | 完成;預設 10,給了而無效者取預設;超出者 SUBACK 128、不中斷連線、不核准;同一個 SUBSCRIBE 封包內,被授權拒絕之主題仍先占用該封包之名額(aedes 先計名額再授權,2026-12-21 本機實測 `[#, a, b]` 於上限 2 得 `[128, 1, 128]`),但不留為訂閱,後續封包不計(已載於 README 與 JSDoc) | R18 | `api-limits` |
 | MQTT 協定版本 | 完成;只接受 3.1 與 3.1.1,其餘(含 5.0)之 CONNECT 直接中斷、不呼叫 `authenticate` | R19 | `api-limits` |
 | 保留訊息之讀取失敗 | 完成(2026-12-20);以 `opt.funLog`(reason `'broker'`)回報、不使行程結束,該次訂閱照常;現行記憶體持久化且拒收保留訊息,屬預防 | R23 | `api-retained-error` |
 | 刪除舊遺囑之失敗 | 完成(2026-12-20);以 `opt.funLog`(reason `'broker'`)回報、不使行程結束,連線與斷線照常;記憶體持久化現行不會失敗,屬預防 | R24 | `api-will-error` |
@@ -42,7 +42,7 @@
 
 ## 測試(`npm test`,mocha `--parallel`)
 
-案數共 182 案(2026-12-20;全套連跑 2 次皆 182 passing;另以 `--no-parallel` 同時跑 3 份全套亦皆 182 passing);改動檔 eslint 0 問題.
+案數共 182 案(2026-12-21;`npm test` 連跑 2 次皆 182 passing,另以 `--no-parallel` 跑 1 次亦 182 passing;事件同步改寫之 3 個檔另連跑 20 次皆綠);改動檔 eslint 0 問題.
 埠一律為空埠(執行時向作業系統取得,見 R20),下表「埠」欄之「空埠」即此;寫死之數值只剩 `api-optcheck` 之選項界線案.
 
 | 檔 | 案數 | 埠 | 驗證之行為 |
@@ -64,7 +64,7 @@
 | `test/api-will-error.test.mjs` | 4 | 空埠(父行程取得後傳給子行程) | 刪除舊遺囑失敗:CONNECT 時與 `close()` 後才失敗皆不使行程結束並回報一次(子行程 `test/tools/willChild.mjs`);回傳值與回報;正常斷線與異常斷線後遺囑紀錄移除、無回報 |
 | `test/unit-consolesites.test.mjs` | 18 | — | `console` 站點掃描器之自測(盲點寫法各有正例、含 CRLF)與兩個原始檔之站點數 |
 | `test/unit-helper.test.mjs` | 4 | — | 測試輔助 `waitUntil`:async 判定以結算之值為準(恆假即逾時、第 3 次為真才放行、拒絕即向外拋出)、同步判定維持原行為 |
-| `test/tools/` | — | — | `helper.mjs`(事件記錄器、`waitUntil`、啟動輔助、`getFreePorts`/`startServerFree`、`closeClients`)、`protoAttack.mjs`、`rawMqtt.mjs`(原始 MQTT 編解碼)、`failChild.mjs`(失效安全之子行程場景)、`retainedChild.mjs`(保留訊息讀取失敗之子行程場景)、`willChild.mjs`(刪除舊遺囑失敗之子行程場景)、`scanConsole.mjs`(站點掃描器) |
+| `test/tools/` | — | — | `helper.mjs`(事件記錄器、`waitUntil`、啟動輔助、`getFreePorts`/`startServerFree`、`closeClients`)、`protoAttack.mjs`、`rawMqtt.mjs`(原始 MQTT 編解碼;`halfClose()` 送 FIN 而不銷毀套接字,供「伺服器已處理完」之同步)、`failChild.mjs`(失效安全之子行程場景)、`retainedChild.mjs`(保留訊息讀取失敗之子行程場景)、`willChild.mjs`(刪除舊遺囑失敗之子行程場景)、`scanConsole.mjs`(站點掃描器) |
 
 變異驗證:各輪之紀錄見 `sgud/exp/experience.md`;2026-12-15 輪以主控之變異工具對兩個 src 檔跑自訂與機器變異,結果與處置見該輪回報.2026-12-17 輪對本輪改動列跑 31 個變異,殺 28、存活 3 皆為等價(`preConnect` 之 `callback` 引數與錯誤訊息字串).
 
@@ -80,6 +80,6 @@
 8. **注入函數永不結算(`authenticate`、`filterFuncs`、`opt.funcs` 之函數)無逾時**:該次呼叫在使用者端永遠等待;`authenticate` 永不結算時,該連線卡在握手,伺服端 `close()` 亦不完成(改前版同,於 `tmp` 以原始 TCP 連線實測:8 秒內 `close()` 未結算).是否加逾時與預設值待裁示(範圍外).
 9. **使用者端初始化失敗時建構之 Promise 維持未決**:首次 `getFuncs` 失敗、被拒訂閱(SUBACK 128 經 mqtt.js 轉為錯誤)或首次函數清單到達前即 `close()`,皆經 `opt.error` 通知而 `pm` 不結算(README 與 `api-clientclose` 已明定,維持).
 10. **`clean: false` 之持久工作階段仍可用**:aedes 2.x 只持久化核准之過濾式(還原時被拒者自持久化移除,`api-limits` 釘住),核准過之通道於該工作階段離線期間仍累積離線佇列(記憶體,本套件未設上限).是否禁止 `clean: false` 待裁示(範圍外).
-11. **連線之遺囑**(2026-12-20 本機實測;已載於 README 通道授權表與 JSDoc,裁示不改行為):clean session(MQTT 預設,本套件之使用者端亦然)之遺囑一律不發布——aedes 斷線時先移除訂閱,本套件撤銷核准後才發布遺囑;`clean: false` 之連線核准未撤銷,發往其已訂閱通道之遺囑仍會送達.後者是否一併不發布待裁示.
+11. **連線之遺囑**(2026-12-20 本機實測;已載於 README 通道授權表與 JSDoc,裁示不改行為):clean session(MQTT 預設,本套件之使用者端亦然)之遺囑一律不發布——aedes 斷線時先移除訂閱,本套件撤銷核准後才發布遺囑;`clean: false` 之連線核准未撤銷,發往其已訂閱通道之遺囑仍會送達.後者是否一併不發布待裁示.另(2026-12-21 起載於 README 與 JSDoc):不論工作階段型態,遺囑只在連線未經 DISCONNECT 封包而結束時才發布(斷線、保活逾時、協定錯誤),正常 DISCONNECT 不發布(aedes 2.1.0 `lib/client.js:481-499`、`lib/handlers/index.js:90`).
 12. **`api-failsafe` 之「第一個埠已釋放」斷言無鑑別力**(啟動失敗須回收之案,以 `probe.listen(p1, '127.0.0.1')` 驗):Windows 上 server 仍以不帶主機位址占用時,綁 `127.0.0.1` 照樣成功.同一行為由 `api-lifecycle` 之 web port 被占用案以連線判定釘住.宜改 `probe.listen(p1, …)` 不帶主機位址(未改).
-13. **R21 盤點式之「應無站點」與現況不符**:`api-failsafe` 兩處固定 300 毫秒之等待、`api-optcheck` 一處 1.5 秒(確認「不採用」仍未決,無事件可等)、`api-will-error` 一處 20 毫秒輪詢間隔.是否改寫或改盤點判準待處理(未改).
+13. (已於 2026-12-21 處理,見 R21)原列之 4 處固定延時(`api-failsafe` 兩處 300 毫秒、`api-optcheck` 一處 1.5 秒、`api-will-error` 一處 20 毫秒輪詢)皆已改為事件或條件同步;R21 之盤點式(`Grep -i "setTimeout|setInterval|\bsleep\b|\bdelay\b|timers/promises|Atomics\.wait"` 掃 `test/` 之 `*.mjs`)實跑命中 14 處、3 檔,皆為逾時守門、計時器之模擬與其還原、輪詢間隔、註解(刻意不套 0).

@@ -264,7 +264,8 @@ function wsUnframe(buf) {
 
 /**
  * 開啟一條原始連線(不送CONNECT, 由呼叫端以send送出), ws為true時經WebSocket埠(先完成HTTP升級, 其後之send以WebSocket框包裝)
- * 回傳物件: send(Buffer)、sendRaw(Buffer, 不包WebSocket框)、packets(已解出之封包)、waitFor(判斷函數, ms)、closed(連線是否已結束)、closedPm、end()
+ * 回傳物件: send(Buffer)、sendRaw(Buffer, 不包WebSocket框)、packets(已解出之封包)、waitFor(判斷函數, ms)、closed(連線是否已結束)、closedPm、halfClose()、end()
+ * halfClose()為本端送完已寫入之位元組後送出FIN(不中斷連線): 伺服器讀完全部位元組並處理後才會結束連線, closedPm之結算即「伺服器已處理完本端送出之位元組」之事件; end()則立即中斷連線
  */
 export async function openRaw({ port, portWeb, ws = false }) {
     //ws: false連TCP埠; true連WebSocket埠並完成升級(其後send以WebSocket框包裝); 'raw'連WebSocket埠但不升級(供送出不合HTTP之位元組)
@@ -413,6 +414,10 @@ export async function openRaw({ port, portWeb, ws = false }) {
         })
     }
 
+    function halfClose() {
+        sock.end()
+    }
+
     function end() {
         sock.destroy()
     }
@@ -422,6 +427,7 @@ export async function openRaw({ port, portWeb, ws = false }) {
         sendRaw,
         packets,
         waitFor,
+        halfClose,
         end,
         closedPm,
         get closed() {

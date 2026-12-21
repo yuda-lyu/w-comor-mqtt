@@ -3,7 +3,7 @@ import path from 'path'
 import { spawn } from 'child_process'
 import { fileURLToPath } from 'url'
 import { Aedes } from 'aedes'
-import { startServerFree, getFreePorts, withTimeout } from './tools/helper.mjs'
+import { startServerFree, getFreePorts, withTimeout, waitUntil } from './tools/helper.mjs'
 import { connectRaw, subscribeRaw } from './tools/rawMqtt.mjs'
 
 
@@ -138,14 +138,11 @@ describe('api-will-error', function() {
                 return s
             }
 
-            //gone, 等到該clientId之遺囑紀錄移除
+            //gone, 等到該clientId之遺囑紀錄移除(以持久化之可觀察狀態為條件, 共用waitUntil, 逾時為防懸置上限)
             async function gone(clientId) {
-                for (let t = Date.now(); (await broker.persistence.getWill({ id: clientId })) !== undefined;) {
-                    assert.ok(Date.now() - t < 15000, `${clientId} will record must be removed`)
-                    await new Promise(function(resolve) {
-                        setTimeout(resolve, 20)
-                    })
-                }
+                await waitUntil(async function() {
+                    return (await broker.persistence.getWill({ id: clientId })) === undefined
+                }, `${clientId} will record must be removed`, 15000)
             }
 
             //正常DISCONNECT: 遺囑不發布, 紀錄移除

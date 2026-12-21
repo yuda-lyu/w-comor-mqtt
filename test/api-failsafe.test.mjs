@@ -128,7 +128,16 @@ const call = callRaw
 const open = openChannel
 
 
-//junk, 對指定之port送出一串位元組後觀察連線結束(不關心其內容, 只要求行程存活), 連線被伺服器關閉或逾時未關皆接受(逾時後由本端中斷)
+//settle, 以伺服器結束該連線為同步點(事件, 非固定延時): 本端先半關閉(送完已寫入之位元組後送出FIN), 伺服器讀完並處理全部位元組後才結束連線(其先前已因不合規而中斷者亦同),
+//連線結束即代表伺服器已處理完所送之位元組, 之後才中斷本端; 不結束已半關閉之連線者為防懸置上限, 逾時視為失敗
+async function settle(s) {
+    s.halfClose()
+    await withTimeout(s.closedPm, 15000, 'server must end the connection after the client half-closes')
+    s.end()
+}
+
+
+//junk, 對指定之port送出一串位元組後等伺服器處理完(不關心其內容, 只要求行程存活), 連線被伺服器中斷與否皆接受(處理完後由本端中斷)
 //mode: 'tcp'為TCP埠, 'web-raw'為WebSocket埠(不升級, 直接送位元組), 'web-ws'為WebSocket埠(完成升級, 每段以WebSocket框包裝後送出)
 async function junk(info, mode, chunks) {
     let ws = mode === 'tcp' ? false : (mode === 'web-raw' ? 'raw' : true)
@@ -141,10 +150,7 @@ async function junk(info, mode, chunks) {
             s.sendRaw(b)
         }
     }
-    await Promise.race([s.closedPm, new Promise(function(resolve) {
-        setTimeout(resolve, 300)
-    })])
-    s.end()
+    await settle(s)
 }
 
 
@@ -342,10 +348,7 @@ describe('api-failsafe: 遠端輸入與注入函數之結果不使伺服器行�
         for (let b of sockUp) {
             let s = await openRaw({ port: info.port, portWeb: info.portWeb, ws: true })
             s.sendRaw(b)
-            await Promise.race([s.closedPm, new Promise(function(resolve) {
-                setTimeout(resolve, 300)
-            })])
-            s.end()
+            await settle(s)
         }
         await junk(info, 'web-ws', [Buffer.from([0xff, 0xff, 0xff, 0xff, 0xff, 0xff]), Buffer.from('not mqtt', 'utf8')])
 
