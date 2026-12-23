@@ -44,13 +44,13 @@
 
 ### R06 驗證
 
-- 規則:`opt.authenticate(token)` resolve(true) 通過、resolve(false) 拒絕;拒絕時 CONNACK 回 5,使用者端 `opt.error` 收到 `Connection refused: Not authorized`(code 5),不 `open`、不取得映射;server 不登錄該使用者端.mqtt 5.16:CONNACK 被拒一律關 socket,不再改寫呼叫端 options.`authenticate` 同步拋錯或 reject 亦視為驗證失敗(CONNACK 與每則請求同一判斷),見 R15.
+- 規則:`opt.authenticate(token)` resolve(true) 通過、resolve(false) 拒絕;拒絕時 CONNACK 回 5,使用者端 `opt.error` 收到 `Connection refused: Not authorized`(code 5),不 `open`、不取得映射;server 不登錄該使用者端.mqtt 5.16 起:CONNACK 被拒一律關 socket 且不自行重連(`reconnectOnConnackError` 未設),不改寫呼叫端 options(2026-12-22 對 5.18.0 之 `build/lib/handlers/connack.js`、`connect/index.js` 重驗成立).`authenticate` 同步拋錯或 reject 亦視為驗證失敗(CONNACK 與每則請求同一判斷),見 R15.
 - 判準:已套.
 - 測試:`api-auth`.
 
 ### R07 使用者端斷線重連
 
-- 規則:連線斷開 → 回調 `close` → 5 秒後回調 `reconn` 並建立新連線 → 成功後回調 `open`,並重新綁定同一映射物件之函數(函數參照更新);重連失敗則續行同循環.使用者端不得讀 CONNACK 後寫回 options(mqtt 5.16 之行為變更);盤點:Grep `serverProperties|keepalive|connack` 於 `src/WComorMqttClient.mjs`,僅有一處被註解之 `keepalive`.
+- 規則:連線斷開 → 回調 `close` → 5 秒後回調 `reconn` 並建立新連線 → 成功後回調 `open`,並重新綁定同一映射物件之函數(函數參照更新);重連失敗則續行同循環.使用者端不得讀 CONNACK 後寫回 options(mqtt 5.16 起之行為,5.18.0 重驗成立);逾長之 `token` 不重連,見 R17(7);盤點:Grep `serverProperties|keepalive|connack` 於 `src/WComorMqttClient.mjs`,僅有一處被註解之 `keepalive`.
 - 判準:已套.
 - 測試:`api-restart` A(立即重啟)、B(停機跨過一次失敗之重連).
 
@@ -63,10 +63,10 @@
 
 ### R11 伺服器端函數之結果與錯誤的傳遞
 
-- 規則:(1)請求為物件且頂層無 `output` 鍵才處理;伺服器自己之回覆以「解析後頂層有 `output` 鍵」辨識(不以序列化字串含 `"output"` 比對);(2)函數 resolve 之值(含 `0`、`false`、`''`、`null`)原樣回傳,`undefined` 轉 `null`;(3)函數 reject/拋錯、`filterFuncs` reject:回覆 `{ output: { err, name?, code? }, reject: true }`,使用者端呼叫以 `Error` reject(`code === 'W_COMOR_REMOTE_ERROR'`,`message` 為訊息,`remoteName`、`remoteCode`),不含 stack;(4)結果無法序列化:回覆 `reject: true` 與 `can not serialize output`,含經 JSON 序列化會被省略者(函數、Symbol、`toJSON` 回傳 `undefined`),因省略後回覆缺 `output` 鍵,會被 `publish` 事件當作請求再處理且使用者端無從結束該次呼叫(`isOmitted`);(5)未知或不允許之函數:仍 resolve `{ err: 'can not find function' }`(固定詞彙,不加 reject 旗標,不含函數名稱);(6)函數 resolve 含 `err` 鍵之資料仍為 resolve;(7)使用者函數之錯誤訊息經 `maskDiagErr` 遮蔽憑證樣式後才傳送,見 R16.
-- 盤點:Grep `reject` 於兩個 src 檔;站點:server `packErr`、`execFunction` 之 catch、`publish()` 之序列化 catch;client `message` 之 `reject` 解析、`execFunction` 之 `r.reject`.
+- 規則:(1)請求為物件且頂層無 `output` 鍵才處理;伺服器自己之回覆以「解析後頂層有 `output` 鍵」辨識(不以序列化字串含 `"output"` 比對);(2)函數 resolve 之值(含 `0`、`false`、`''`、`null`)原樣回傳,`undefined` 轉 `null`;(3)函數 reject/拋錯、`filterFuncs` reject:回覆 `{ output: { err, name?, code? }, reject: true }`,使用者端呼叫以 `Error` reject(`code === 'W_COMOR_REMOTE_ERROR'`,`message` 為訊息,`remoteName`、`remoteCode`),不含 stack;(4)結果無法序列化:回覆 `reject: true` 與 `can not serialize output`,含經 JSON 序列化會被省略者(函數、Symbol、`toJSON` 回傳 `undefined`),因省略後回覆缺 `output` 鍵,會被 `publish` 事件當作請求再處理且使用者端無從結束該次呼叫(`isOmitted`);(5)未知或不允許之函數:仍 resolve `{ err: 'can not find function' }`(固定詞彙,不加 reject 旗標,不含函數名稱);(6)函數 resolve 含 `err` 鍵之資料仍為 resolve;(7)函數(含 `filterFuncs`)拋出或拒絕之值一律以 wsemi `cvErr` 轉為 `{ err, name?, code? }`(四個 w-comor-* 套件同一規則,本套件不另寫轉換):憑證樣式與名稱為 password 等之鍵值先遮蔽、函數回 `[Function]` 不傳原始碼、不含 stack 與 cause、永不拋錯、`err` 恆為非空字串.
+- 盤點:Grep `reject` 於兩個 src 檔;站點:server `execFunction` 之 catch(`cvErr`)、`publish()` 之序列化 catch;client `message` 之 `reject` 解析、`execFunction` 之 `r.reject`.Grep `cvErr` 於 Server:匯入 1、呼叫 1;Grep `packErr|maskDiagErr` 於 `src/`:0 處.
 - 判準:已套.
-- 測試:`api-reject`(11 案);變異 SM1–SM4、CM5、CM6 各自轉紅.
+- 測試:`api-errreply`(逐類之值,核對連線上原始回覆與使用者端之錯誤)、`api-reject`(11 案);變異 SM1–SM4、CM5、CM6 各自轉紅.
 
 ### R12 斷線時之呼叫
 
@@ -101,17 +101,18 @@
 
 ### R16 選項檢查與固定詞彙之回覆
 
-- 規則:(1)`opt` 以 `getOptReader` 讀取一次;`opt` 本身未給(`undefined`、`null`)視為未給,各鍵取預設(與 `{}` 同,dspec V4;不另設「opt 必給」之檢查);給了而不可讀或非一般物件者,由嚴格讀取之 `port` 拒絕,以 Promise reject 回應(`invalid opt: must be a readable object`,不同步拋錯);(2)`opt.port` 以 `rd.strictInt('port', 8080, { use: 'port' })` 讀取(預設 8080),`opt.portWeb` 同,未給為 `port + 10`(預設 8090),逾 65535 者拒絕(恰 65535 可用);給了而無效者拒絕,不取預設;(3)`opt.authenticate`、`opt.filterFuncs` 給了而非函數者於建構時拒絕(`undefined`、`null` 視為未給);(4)`opt.funcs` 非物件視為未給,函數清單只含自有且值為函數之鍵(列舉與讀取成員於建構之 try 內,存取器或代理物件拋錯以固定訊息 `invalid opt.funcs: must be a readable object` reject(V19 詞彙));`filterFuncs` 之結果須為陣列,並與函數清單取交集;(5)`func` 須為非空字串且同時為函數清單與該 token 可用者;(6)回覆之錯誤文字為固定詞彙 `can not authenticate token`、`can not find function`、`can not serialize output`,不含 token、函數名稱或原生錯誤文字;使用者函數之錯誤經 `maskDiagErr` 遮蔽憑證樣式,形狀 `{ err, name, code }` 加 `reject: true`,被拒絕之值之訊息或名稱無法轉為字串時回固定訊息 `{ err: 'unknown error' }`;(7)請求未帶 `func` 以空名稱處理(不被任何函數匹配);(8)`report` 之訊息為 `[<tag>] <what> failed (<錯誤類別>)`,類別取 `getDiagBriefErr(err, { format: 'text' })`(未指定 `format` 時回物件,不可省).
-- 盤點:Grep `rd\.|rd\(` 於 Server(站點:`port`、`portWeb`、`authenticate`、`filterFuncs`、`onClientChange`、`funLog`、`funcs` 共 7 處);Grep `err: '` 於 Server(固定詞彙站點);Grep `maskDiagErr`(1 處).
+- 規則:(1)`opt` 以 `getOptReader` 讀取一次;`opt` 本身未給(`undefined`、`null`)視為未給,各鍵取預設(與 `{}` 同,dspec V4;不另設「opt 必給」之檢查);給了而不可讀或非一般物件者,由嚴格讀取之 `port` 拒絕,以 Promise reject 回應(`invalid opt: must be a readable object`,不同步拋錯);(2)`opt.port` 以 `rd.strictInt('port', 8080, { use: 'port' })` 讀取(預設 8080),`opt.portWeb` 同,未給為 `port + 10`(預設 8090),逾 65535 者拒絕(恰 65535 可用);給了而無效者拒絕,不取預設;(3)`opt.authenticate`、`opt.filterFuncs` 給了而非函數者於建構時拒絕(`undefined`、`null` 視為未給);(4)`opt.funcs` 非物件視為未給,函數清單只含自有且值為函數之鍵(列舉與讀取成員於建構之 try 內,存取器或代理物件拋錯以固定訊息 `invalid opt.funcs: must be a readable object` reject(V19 詞彙));`filterFuncs` 之結果須為陣列,並與函數清單取交集;(5)`func` 須為非空字串且同時為函數清單與該 token 可用者;(6)回覆之錯誤文字為固定詞彙 `can not authenticate token`、`can not find function`、`can not serialize output`,不含 token、函數名稱或原生錯誤文字;使用者函數之錯誤經 wsemi `cvErr`(R11(7)),形狀 `{ err, name, code }` 加 `reject: true`,得不到任何文字者 `err` 為 `'unknown error'`;(7)請求未帶 `func` 以空名稱處理(不被任何函數匹配);(8)`report` 之訊息為 `[<tag>] <what> failed (<錯誤類別>)`,類別取 `getDiagBriefErr(err, { format: 'text' })`(未指定 `format` 時回物件,不可省).
+- 盤點:Grep `rd\.|rd\(` 於 Server(站點:`port`、`portWeb`、`authenticate`、`filterFuncs`、`onClientChange`、`funLog`、`funcs` 共 7 處);Grep `err: '` 於 Server(固定詞彙站點);Grep `cvErr`(匯入與呼叫各 1 處,見 R11).
 - 判準:已套.
 - 測試:`api-optcheck`(伺服器端 22 案,見 R17 之使用者端案另計);`api-failsafe` 之 `onClientChange` 案以逐字比對釘住 `report` 之訊息.
 
 ### R17 使用者端之選項讀取與錯誤
 
-- 規則:(1)`opt` 以 `getOptReader` 讀取,每個鍵只讀一次,不寫回呼叫端之 `opt`;(2)輸入先 `o2j` 序列化,失敗以 `W_COMOR_INVALID_INPUT` 與固定詞彙 `can not serialize input` reject,不送出;(3)送出失敗(發布回呼之錯誤、同步拋錯)分別以 `W_COMOR_DISCONNECTED`、`W_COMOR_INVALID_INPUT` 與 `can not send: <函數名稱>` reject,不含原生錯誤文字;(4)伺服器回傳之函數清單須為陣列才採用,非非空字串之元素略過;(5)函數清單只採用本連線 `getFuncs` 呼叫之回覆(經該次呼叫之 `_id` 配對,於其 `.then` 內 `bindFuncs`),一般呼叫之回傳值即使形狀同 `{ sys: 'sys', funcs: [...] }` 亦不改動函數物件.
-- 盤點:Grep `rd\(` 於 Client(`url`、`token`、`open`、`close`、`error`、`reconn` 6 處);Grep `opt\.` 於 Client(讀取站點,不得有賦值);Grep `W_COMOR_` 於 Client.
+- 規則:(1)`opt` 以 `getOptReader` 讀取,每個鍵只讀一次,不寫回呼叫端之 `opt`;(2)輸入先 `o2j` 序列化,失敗以 `W_COMOR_INVALID_INPUT` 與固定詞彙 `can not serialize input` reject,不送出;(3)送出失敗(發布回呼之錯誤、同步拋錯)分別以 `W_COMOR_DISCONNECTED`、`W_COMOR_INVALID_INPUT` 與 `can not send: <函數名稱>` reject,不含原生錯誤文字;(4)伺服器回傳之函數清單須為陣列才採用,非非空字串之元素略過;(5)函數清單只採用本連線 `getFuncs` 呼叫之回覆(經該次呼叫之 `_id` 配對,於其 `.then` 內 `bindFuncs`),一般呼叫之回傳值即使形狀同 `{ sys: 'sys', funcs: [...] }` 亦不改動函數物件;(6)`opt.token` 識別使用者(dspec 之安全相關鍵例外):先於其餘之鍵以 `rd.strict('token', '*', isEncodable, 'a non-empty well-formed string')` 讀取,未給(`undefined`、`null`)取 `'*'`;給了而無效(空字串、非字串、含孤立代理碼元、讀取拋錯;`opt` 給了而非一般物件亦同)以固定訊息(不含傳入之值)reject 建構所回傳之 Promise,不建立連線、不起計時器、不讀其餘之鍵,`close()` 仍可呼叫(故 `pm.close` 掛於任何提早返回之前);其餘各鍵無效者取預設;(7)UTF-8 逾 65535 位元組之 `token` 超過 MQTT 欄位上限(mqtt 5.18.0 不寫出 CONNECT、下一 tick 發 `error`),該連線以 `reconnectPeriod: 0` 建立:`opt.error` 回報一次、不重連、建構之 Promise 不落定(與其他初始化失敗同,不另立通道);恰 65535 位元組照常連線.
+- 盤點:Grep `rd\(` 於 Client(`url`、`open`、`close`、`error`、`reconn` 5 處);Grep `rd\.strict` 於 Client(`token` 1 處);Grep `opt\.` 於 Client(讀取站點,不得有賦值);Grep `W_COMOR_` 於 Client.
 - 判準:已套.
-- 測試:`api-optcheck`(使用者端 8 案).
+- 測試:`api-optcheck`(使用者端 8 案)、`api-token`(8 案:預設、合法值原樣使用、無效值與無效 `opt` 之 reject、65535 位元組界線與逾長不重連).
+- 主題長度:使用者端訂閱與發布之主題一律為自產之 `'topic|' + genID()`,伺服端回覆發布到同一主題,不受使用端輸入長度影響(Grep `topicUQid` 於兩個 src 檔).
 
 ## 二之二、資源上限與協定版本(2026-12-17 加入,aedes 2.x)
 
@@ -149,6 +150,14 @@
 
 ## 三、測試規則
 
+### R25 交給 aedes 之連線須能一次讀出緩衝之全部位元組
+
+- 規則:兩個 port 之連線皆經同一個 `handle`(先 `readAll(conn)` 再 `aedes.handle`),不得把連線直接交給 `aedes.handle`.
+- why:Node 26 起 `Readable.read()` 與 `read(null)` 每次只回緩衝中第一個區塊,aedes 2.1.0 每次 `'readable'` 只讀一次;封包分成多則 WebSocket 訊息同時到達時,其餘部分留在緩衝而不再觸發讀取,連線停住(Node 端經 `ws://` 者 `connack timeout`).實測瀏覽器端與 TCP 不受影響,仍走同一入口以免日後分歧.
+- 盤點:Grep `aedes\.handle`(站點全集 1 處,於 `handle` 內);Grep `readAll\(`(定義 1 處、使用 1 處).
+- 測試:`api-splitpacket`(WebSocket 與 TCP 各 3 種段長);修前紅:WebSocket 3 案與 `api-roundtrip` 之 web port 案.
+- 移除條件:aedes 改為讀到空之版本,且本規則之測試於移除 `readAll` 後仍綠.
+
 ### R20 測試埠:一律取空埠,不寫死
 
 - 規則:(1)測試啟動被測 server 用之埠一律於執行時向作業系統取得:`test/tools/helper.mjs` 之 `startServerFree`(取得並啟動)或 `getFreePorts`(只取得;逐一 `listen(0)` 後才一併關閉,故互不相同);`startServer(port, extra)` 須同時給 `port` 與 `extra.portWeb`(不給即拋錯,避免被測物取未確認可用之預設 `port + 10`).(2)「關閉後以同埠再啟動」之案,取得一次後於案內重用.(3)子行程(`test/tools/*Child.mjs`)不自行寫死埠,由父行程取得後以引數或情境參數傳入.(4)需要「埠被占用」之案,占用者須不帶主機位址監聽.(5)用到使用者端之案例於結束時以 `closeClients()` 關閉.
@@ -175,6 +184,8 @@
 
 ## 四、變更紀錄
 
+- 2026-12-22:新增 R25(Node 26 上之連線讀取停滯,於本套件內處理);非破壞性.新增 `test/api-splitpacket.test.mjs`,`rawMqtt.mjs` 新增 `sendParts()`.README 瀏覽器範例與 `web.html` 之 `mqtt` 改為 5.18.0.
+- 2026-12-22(mqtt `^5.17.0` → `^5.18.0`、wsemi `^1.9.120` → `^1.9.122`):R11、R16 之函數錯誤轉換改用 wsemi `cvErr`(刪除自寫之 `packErr`);R17 新增 `opt.token` 給了而無效即拒(K3 例外)與逾 65535 位元組不重連.破壞性變更見 README〈Upgrade notes: error replies and client token (after 1.1.76)〉.新增 `test/api-errreply.test.mjs`、`test/api-token.test.mjs`.
 - 2026-12-21:R21 盤點式改為含 `-i` 與 `setInterval|delay|timers/promises|Atomics.wait`,站點全集 14 處已逐處列出;測試之 4 處固定延時改為事件或條件同步(`api-failsafe` 兩處、`api-optcheck` 一處、`api-will-error` 一處,`rawMqtt.mjs` 新增 `halfClose()`).另補 README 與 JSDoc 兩條說明:正常 DISCONNECT 不發布遺囑(只有異常斷線才發布);`maxSubscriptions` 於同一 SUBSCRIBE 封包內被授權拒絕者仍先占用名額.`src/` 只改 JSDoc 註解,行為不變.
 - 2026-12-20:R20 改為「一律取空埠,不寫死」(原:既有檔固定埠、新增檔由作業系統配發);R21 之 `waitUntil` 改為等待判定函數之結算值(原:async 判定之 Promise 恆為真而立即放行),新增 `test/unit-helper.test.mjs`.只改測試,`src/` 行為不變.
 - 2026-12-20:新增 R24(`delWill` 之拒絕改以 `report` 回報,原為 `unhandledRejection`;正常斷線之拒絕原靜默,現回報一次);非破壞性.新增 `test/api-will-error.test.mjs`、`test/tools/willChild.mjs`(埠由 `getFreePorts` 取得).

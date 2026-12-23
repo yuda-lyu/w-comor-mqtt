@@ -195,7 +195,7 @@ new WComorMqttClient(opt)
 
 Add script for mqtt.
 ```alias
-<script src="https://cdn.jsdelivr.net/npm/mqtt@5.16.1/dist/mqtt.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5.18.0/dist/mqtt.min.js"></script>
 ```
 
 Add script for w-comor-mqtt-client.
@@ -304,6 +304,33 @@ await client.close()
 await srv.close()
 ```
 
+## Upgrade notes: error replies and client token (after 1.1.76)
+
+`mqtt` is now `^5.18.0`. A server function that rejects or throws is converted to the reply by wsemi `cvErr` (before: by the package's own code). The reply keeps its shape (`{ err, name, code }` with the reject flag; on the client `err.message`, `err.remoteName` and `err.remoteCode`), and credential masking is unchanged (`mongodb://***@host`, the value of a key named `password` is `'***'`). `stack` is not sent, and the `cause` of an error is not sent.
+
+### Breaking changes
+
+| Item | Before | Now | What to do |
+| --- | --- | --- | --- |
+| A function or a class is thrown or rejected (also as the `message` or `cause` of a thrown object that is not an error) | `err` was the source code of the function | `'[Function]'` | Do not parse the source out of `err` |
+| A thrown object that is not an error but has a non-empty string `message` (for example `{ message: 'm', code: 'E1' }`) | `err` was the JSON of the whole object | `err` is the message only | Put what the caller needs into `message`, or throw an `Error` |
+| The `code` of an error is an empty string, `NaN` or `Infinity` | `err.remoteCode` was `''` or `null` | No `err.remoteCode` | Test for `undefined` |
+| `''`, `NaN`, `Infinity`, `-Infinity` is thrown | `''`, `'null'`, `'null'`, `'null'` | `'unknown error'`, `'NaN'`, `'Infinity'`, `'-Infinity'` | Match the new text if your code compared it |
+| A thrown object that is not an error and has no `message`, but has a `cause` | The JSON of the whole object (an `Error` as `cause` showed as `{}`) | The text of the `cause` (the message of an `Error` cause is now sent) | Do not put internal text into `cause` of a thrown plain object |
+| A thrown object that is not an error and has an empty or non-string `message` | The JSON of the whole object | `'unknown error'` for an empty string; otherwise the text of that value (`123`, `null`, the JSON of an object) | Same as above |
+| A thrown object that JSON can not carry as it is | A circular object or a `BigInt` inside gave `[object Object]` | The JSON with `'[Circular]'`, and the `BigInt` as a string. An object that appears twice (not circular) is also `'[Circular]'` the second time, and nesting deeper than 6 levels is `'[Deep]'` | Do not rely on the full JSON of a thrown object |
+| `Date`, `Map`, `Set`, `RegExp`, a `String` object, an object with `toJSON` or only a custom `toString` | A `Date`, a `String` object or a string from `toJSON` kept the JSON quotes; `Map`, `Set`, `RegExp` and the object with only `toString` gave `{}`; `toJSON` returning `undefined` or throwing gave `[object Object]` | No quotes; `'[object Map]'`, `'[object Set]'`, the pattern (`/ab/g`), the result of `toString`; `'unknown error'` | Throw an `Error` with a message instead |
+| An `Error` whose `message` or `name` is not a string | `message` and `name` were turned into text; `''` when both were empty; `unknown error` when turning them into text threw | A non-string `message` is replaced by the name; a non-string or empty `name` is left out (no `err.remoteName`); `'unknown error'` when neither gives text | Use strings for `message` and `name` |
+| `opt.token` given but invalid (client): an empty string, a number, a boolean, an object, a function, a string with a lone surrogate, or a getter that throws | A value that was not a non-empty string took the default `'*'`, so the client connected as another identity | The Promise returned by the constructor rejects with `Error('invalid opt.token: must be a non-empty well-formed string')` (fixed text, the value is not echoed); nothing is connected and no timer is started. `undefined` and `null` still mean `'*'` | Pass a non-empty string or leave it out, and handle the rejection with `.catch` |
+| `opt` given to the client is not a plain object (an array, a number, a string, a `Map`, a class instance) | All defaults | The Promise rejects with `Error('invalid opt: must be a readable object')`. `undefined` and `null` still mean not given | Pass a plain object |
+| `opt.token` longer than 65535 bytes in UTF-8 (client, over the MQTT limit) | The client kept retrying at a fixed interval and never settled | `opt.error` is called once with `Connect refused: username must not exceed 65535 bytes`, nothing is retried, and the Promise stays pending | Use a shorter token |
+
+Unchanged: errors with a string `message` and `name` and a finite number or non-empty string `code` (also errors from another realm such as `vm`), strings, plain objects without `message` and `cause`, finite numbers, booleans, `BigInt`, symbols, `undefined`, `null` and `Buffer`.
+
+## Fixes (server, versions after 1.1.76)
+
+* On Node.js 26 a Node.js client could not connect through `ws://` (`connack timeout`); browsers and `mqtt://` connections were not affected. Since Node.js 26 `stream.read()` returns only the first buffered chunk, while `aedes` 2.1 reads once per `readable` event, so a packet that arrives as several WebSocket messages was never completed. The server now reads everything that is buffered. No change is needed in your code.
+
 ## Fixes (server, versions after 1.1.73)
 
 * A failed read of retained messages while a client subscribes no longer ends the process. `aedes` does not listen for errors on that read; the server now does, reports it through `opt.funLog` (or `console.warn`) with `reason` `'broker'`, and the subscription itself stays in effect. This server keeps the broker in memory and refuses retained messages, so there is normally nothing to read: the handler is a precaution.
@@ -335,7 +362,7 @@ await srv.close() //disconnect all clients and release both ports, safe to call 
 * **`close()` is new**: before, there was no way to stop the server. After `close()` the same ports can be used by a new `WComorMqttServer`; connected clients reconnect by themselves.
 * **`onClientChange` now also fires when a client disconnects**: the previous version listened to a misspelled event name (`clientDisconnected`, the real one is `clientDisconnect`), so it was only called when a client connected and `clients` never shrank.
 * **Slow clients are dropped**: `aedes` 1.x sets `drainTimeout` to 60000 ms by default (0 before), so a client whose socket stays blocked for 60 seconds is disconnected, then reconnects automatically.
-* **`mqtt` 5.16**: `w-comor-mqtt-client` never read the CONNACK back into its options, so the `mqtt` 5.16 changes (CONNACK no longer rewrites the caller's options, a refused CONNACK always closes the socket) need no change in your code. A client whose token is refused by `authenticate` receives `opt.error` with `Connection refused: Not authorized` (code 5) and stays unresolved. In a browser, load `mqtt` 5.x (the example above uses 5.16.1) instead of 3.x.
+* **`mqtt` 5.16**: `w-comor-mqtt-client` never read the CONNACK back into its options, so the `mqtt` 5.16 changes (CONNACK no longer rewrites the caller's options, a refused CONNACK always closes the socket) need no change in your code. A client whose token is refused by `authenticate` receives `opt.error` with `Connection refused: Not authorized` (code 5) and stays unresolved. In a browser, load `mqtt` 5.x (the example above uses 5.18.0) instead of 3.x.
 
 ### Behavior changes of `w-comor-mqtt-server` and `w-comor-mqtt-client` calls
 

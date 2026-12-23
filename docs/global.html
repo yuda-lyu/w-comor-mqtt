@@ -141,7 +141,7 @@
     
     <dt class="tag-description">Description:</dt>
     <dd class="tag-description"><ul class="dummy"><li><p>建立MQTT使用者(Node.js與Browser)端物件</p>
-<p>給定opt於建立時讀取一次且不寫回(opt為一般物件，各鍵無效者取預設)。呼叫伺服器端函數之Promise於下列情形reject，錯誤物件之code供程式判斷:
+<p>給定opt於建立時讀取一次且不寫回。opt.token識別使用者: 給了而無效(含opt本身給了而非一般物件)時，回傳之Promise以固定訊息之錯誤reject，不建立連線、不讀其餘之鍵；其餘各鍵無效者取預設。呼叫伺服器端函數之Promise於下列情形reject，錯誤物件之code供程式判斷:
 'W_COMOR_INVALID_INPUT': 輸入無法序列化(如BigInt、循環參照)，或送出時拋錯，不送出，訊息為固定詞彙；
 'W_COMOR_DISCONNECTED': 使用者端斷線期間之呼叫(不排隊，立即失敗)，或已送出而等待回覆時連線中斷，訊息不含原生錯誤之訊息；
 'W_COMOR_CLOSED': 已close；
@@ -152,7 +152,7 @@
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WComorMqttClient.mjs.html">WComorMqttClient.mjs</a>, <a href="WComorMqttClient.mjs.html#line112">line 112</a>
+        <a href="WComorMqttClient.mjs.html">WComorMqttClient.mjs</a>, <a href="WComorMqttClient.mjs.html#line132">line 132</a>
     </li></ul></dd>
     
 
@@ -349,7 +349,7 @@
                 </td>
             
 
-            <td class="description last"><p>輸入使用者認證用token，須為非空字串，預設為'*'</p></td>
+            <td class="description last"><p>輸入使用者認證用token，未給(undefined、null)取預設'<em>'；給了須為非空且可經encodeURIComponent編碼之字串(含孤立代理碼元者不可)，否則(含讀取拋錯)回傳之Promise以Error('invalid opt.token: must be a non-empty well-formed string')reject(訊息不含傳入之值)，opt給了而非一般物件則以Error('invalid opt: must be a readable object')reject。UTF-8編碼逾65535位元組者超過MQTT之欄位上限而無法連線: opt.error回報一次、不重連、回傳之Promise不落定。預設'</em>'</p></td>
         </tr>
 
     
@@ -604,7 +604,7 @@
 
         
 <div class="param-desc">
-    <p>回傳Promise，resolve為映射伺服器端可用函數之物件，各函數輸入皆為單一物件，各函數回傳皆為Promise，用resolve與reject處理回傳結果。呼叫之reject之err為Error物件，err.code可辨識原因，見上。此Promise另帶close函數(async)，呼叫後停止重連、使等待回覆之呼叫以'W_COMOR_CLOSED'失敗、結束全部連線，重複呼叫僅關閉一次，close後不再觸發open/close/error/reconn回調；請先保留此Promise之參考再接.then</p>
+    <p>回傳Promise，resolve為映射伺服器端可用函數之物件，各函數輸入皆為單一物件，各函數回傳皆為Promise，用resolve與reject處理回傳結果；opt.token或opt無效時reject(見opt.token)，請一併處理.catch。呼叫之reject之err為Error物件，err.code可辨識原因，見上。此Promise另帶close函數(async)，呼叫後停止重連、使等待回覆之呼叫以'W_COMOR_CLOSED'失敗、結束全部連線，重複呼叫僅關閉一次，close後不再觸發open/close/error/reconn回調；請先保留此Promise之參考再接.then</p>
 </div>
 
 
@@ -646,7 +646,7 @@
 <p>通道授權: 每個使用者端連線只准訂閱字面通道(以'topic|'開頭且其後非空、不含'+'與'#'之主題)，其餘主題(如'#'、'+'、'$SYS/#'、'$share/g/#'、無此字首者)之訂閱被拒(該主題之SUBACK為失敗碼128，連線不中斷；'topic|+'、'topic|#'等不合MQTT主題過濾式文法者由aedes於文法檢查時整包拒絕並中斷連線)。核准之通道只記於該連線自己之核准集合，隨連線結束而清除，不以client id為鍵，故同id之後續連線不承接，而clean為false時由持久化還原之訂閱亦不核准(使用者端須於連線後重新訂閱)；只准發布(含遺囑訊息)到該連線核准集合內之通道，其餘發布與保留訊息(retain)被拒(aedes中斷該連線)，取消訂閱即撤銷該通道之核准；遺囑: clean session(MQTT預設, 本套件之使用者端亦然)之連線其遺囑一律不發布(斷線時aedes先移除該連線之訂閱而撤銷通道核准, 之後才發布遺囑, 故遺囑被拒, 發往自己通道者亦然)，clean為false之連線則斷線時核准未撤銷, 發往其已訂閱通道之遺囑仍會發布, 但不論何種session, 遺囑只在連線未送DISCONNECT封包而結束(連線中斷、keep-alive逾時、協定錯誤)時才發布, 以正常DISCONNECT斷線者(aedes收到DISCONNECT即捨棄該連線之遺囑)一律不發布, 勿依賴遺囑訊息；訊息送達時再檢查一次，不在該連線核准集合內之通道不送(涵蓋混合訂閱封包中被拒之主題與持久化佇列之殘留訊息)。故使用者端只收得到自己訂閱之通道，通道名稱為使用者端連線時隨機產生者，知道他人通道之字面名稱者仍可訂閱該通道</p>
 <p>訂閱數上限: 每個使用者端連線同時訂閱之相異過濾式至多opt.maxSubscriptions個(預設10)，超出者不核准，該主題之SUBACK為失敗碼128且連線不中斷；已訂閱之主題重新訂閱不另占名額，取消訂閱即釋出名額，被授權拒絕者未成為訂閱故不累積占用(同一封包內超出上限之判定早於授權，依封包順序計，故同一個SUBSCRIBE封包內被授權拒絕之主題仍先占用該封包之名額，可使其後之過濾式因超出上限而得128，但該主題未成為訂閱，其後之封包不再占用)。本套件之使用者端每個連線只訂閱一個通道。上限以連線計，不限制單一來源之連線數</p>
 <p>MQTT協定版本: 只接受MQTT 3.1與3.1.1(本套件之使用者端為3.1.1)，其餘版本(含MQTT 5.0)之CONNECT直接中斷連線而不回CONNACK，不呼叫authenticate</p>
-<p>使用者端傳來之訊息須為JSON物件，非物件者(如null、數字、字串、陣列)與無法解析者不處理；函數名稱須為非空字串且同時為opt.funcs之函數與該token可用者；函數reject或拋錯時，以{ err }(Error者另含name與code，訊息經wsemi maskDiagErr遮蔽憑證)與reject旗標回覆，使用者端之該次呼叫以該錯誤reject，被拒絕之值無法轉為訊息時err為'unknown error'；回覆之reject旗標只由本服務設定，不沿用請求所帶者；回覆內容無法序列化(如BigInt、循環參照)時改以{ err }與reject旗標回覆</p>
+<p>使用者端傳來之訊息須為JSON物件，非物件者(如null、數字、字串、陣列)與無法解析者不處理；函數名稱須為非空字串且同時為opt.funcs之函數與該token可用者；函數(含filterFuncs)reject或拋錯之值以wsemi cvErr轉為{ err, name, code }與reject旗標回覆: err恆為非空字串, name與code只在該值為錯誤時才可能有(code只收有限數字與非空字串), 憑證樣式與名稱為password等之鍵值先遮蔽, 函數與類別回'[Function]'(不傳原始碼), 不含stack與cause, 非錯誤之值取其文字(字串原樣, 有非空字串message之物件取該message, 其餘物件為JSON), 得不到任何文字時err為'unknown error'; 使用者端之該次呼叫以該錯誤reject；回覆之reject旗標只由本服務設定，不沿用請求所帶者；回覆內容無法序列化(如BigInt、循環參照)時改以{ err }與reject旗標回覆</p>
 <p>伺服器端回覆之驗證失敗、找不到函數與輸出無法序列化之錯誤訊息為固定詞彙('can not authenticate token'、'can not find function'、'can not serialize output')，不含使用者端傳入之token與函數名稱，亦不含原生錯誤訊息</p>
 <p>執行期失敗之回報：opt.onClientChange拋錯或回傳之Promise被拒絕、請求之處理與回覆之發佈失敗、兩個port於啟動後之error事件、broker之error事件、訂閱時讀取保留訊息失敗(該次訂閱之保留訊息中止送達，訂閱照常)、刪除舊遺囑失敗(連線與斷線照常進行)，皆不使行程結束(亦不影響連線與請求)，改交opt.funLog(msg, { fn, reason })回報，未給函數則用console.warn；reason為'onClientChange'、'execFunction'、'publish'、'authenticate'、'server'或'broker'；msg為固定詞彙加錯誤之安全摘要，如'[w-comor-mqtt WComorMqttServer] publish failed (Error EPIPE)'，只含錯誤類別與代碼，不含錯誤訊息、stack與請求內容。啟動失敗(埠被占用等)維持以回傳之Promise reject</p></li></ul></dd>
     
@@ -654,7 +654,7 @@
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WComorMqttServer.mjs.html">WComorMqttServer.mjs</a>, <a href="WComorMqttServer.mjs.html#line124">line 124</a>
+        <a href="WComorMqttServer.mjs.html">WComorMqttServer.mjs</a>, <a href="WComorMqttServer.mjs.html#line142">line 142</a>
     </li></ul></dd>
     
 
@@ -1289,7 +1289,7 @@ new WComorMqttServer(opt)
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Mon Dec 21 2026 13:20:48 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Wed Dec 23 2026 19:16:49 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>

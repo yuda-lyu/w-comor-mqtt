@@ -1,6 +1,6 @@
 {
   "name": "w-comor-mqtt",
-  "version": "1.1.76",
+  "version": "1.1.77",
   "description": "以MQTT溝通前後端並映射函數之RPC套件",
   "main": "dist/w-comor-mqtt-server.umd.js",
   "engines": {
@@ -9,11 +9,11 @@
   "dependencies": {
     "aedes": "^2.1.0",
     "aedes-server-factory": "^0.2.1",
-    "mqtt": "^5.17.0",
-    "wsemi": "^1.9.120"
+    "mqtt": "^5.18.0",
+    "wsemi": "^1.9.124"
   },
   "devDependencies": {
-    "w-package-tools": "^1.1.41"
+    "w-package-tools": "^1.1.42"
   },
   "scripts": {
     "test": "mocha --parallel \"test/*.test.mjs\" --timeout 180000",

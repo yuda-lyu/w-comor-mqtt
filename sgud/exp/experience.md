@@ -99,3 +99,10 @@
 4. **遺囑紀錄之等待**(`api-will-error` T-WILL-04):自寫之 20 毫秒輪詢迴圈改為共用 `waitUntil`(判定為持久化之可觀察狀態 `getWill === undefined`).
 5. **鑑別力**(各處改後之等待;`quiet-run` 之 log 於結案時清除,證據留於報告):①`settle` 不送 FIN → 該案 15 秒防懸置逾時轉紅;伺服端對每條連線延後 1 秒處理(`failChild` 暫改)→ 仍綠(20 秒);②不發布標記 → 15 秒逾時轉紅;標記延後 1 秒發布 → 仍綠(2 秒);`bindFuncs` 去掉 `isarr`(採用非陣列清單)→ 新寫法 119 毫秒內紅(`xyz` 被採用),舊寫法(1.5 秒窗口)同樣紅;③`delWill` 改為不刪 → `waitUntil` 15 秒逾時轉紅;`delWill` 延後 1 秒 → 仍綠(5 秒).變異皆於暫改後以備份還原並逐檔比對.
 6. **盤點式要加 `-i` 並涵蓋 `setInterval|delay|timers/promises|Atomics.wait`**:不分大小寫才會找到 `helper.mjs` 之 `realSetTimeout`(原式 `setTimeout` 區分大小寫而漏列).
+
+## 2026-12-22 回覆改用 cvErr、opt.token 嚴格讀取、mqtt 5.18.0(cm1209)
+
+1. **升 Node 大版後 WebSocket 案全紅,成因不在本套件**:Node 26.15.1 之 `Readable.read(null)` 只回第一個 chunk,aedes 2.1.0 每次 `'readable'` 只讀一次而停滯.原始 ws 之測試(整封包一則訊息)照過、mqtt.js 經 ws 之案全部 `connack timeout`,容易誤判為客戶端問題.分辨法:①未改之 HEAD 對照;②探針依序排除(TCP 對 WS、伺服端有無收到位元組);③探針內只改 `conn.read` 讀到空即連通;④以 in-process `inspector.Session` 取 Node 內建函數原始碼(不開埠).處置見規則帳本 R25;影響範圍以實測界定(瀏覽器端 5 次連線、TCP 切段皆正常),不由讀碼推論.
+2. **讓既有環境性失敗不擋住驗證**:以 `NODE_OPTIONS=--import=<預載>` 只在測試行程還原讀量(不動 `node_modules` 與 `src`),全套與 mutcheck 之基準即全綠;回報須同時附原樣之紅與預載後之綠,不得只報後者.
+3. **mqtt 5.18.0 之超長欄位**:CONNECT 不寫出、下一 tick 發 `error`,但 `reconnectPeriod` 預設 1 秒照常重連,永遠失敗且無止境;須自行以 `reconnectPeriod: 0` 建立該連線.
+4. **測試手法**:`mqtt.connect` 之匯出為不可改設之 getter,要觀察連線選項改包 `MqttClient.prototype.connect`;逐值表驅動之「原始回覆不含敏感字串」只檢查本次呼叫之後的封包,否則前案洩漏使後案一併轉紅;修前紅之 HEAD 複本以 `git archive` 解到 `tmp` 後把新測試抄進複本之 `test/`.

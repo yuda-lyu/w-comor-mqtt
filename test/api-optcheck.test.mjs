@@ -563,13 +563,13 @@ describe('api-optcheck: 回覆訊息為固定詞彙, 使用者函數之錯誤經
         s.end()
     })
 
-    it('錯誤之訊息或名稱無法轉為字串(toString拋錯): 回覆為固定訊息{ err: "unknown error" }並帶reject旗標; rejection為null者回覆{ err: "null" }; 回覆皆不含錯誤內之文字', async function() {
-        //spec: 被拒絕之值無法讀取或轉字串時回固定訊息unknown error, 不使回覆中斷而讓使用者端永懸
+    it('錯誤之訊息或名稱無法轉為字串(toString拋錯): 不呼叫其toString, 訊息取name、name略過, 回覆帶reject旗標; rejection為null者回覆{ err: "null" }; 回覆皆不含錯誤內之文字', async function() {
+        //spec: cvErr只採字串之message與name, 非字串者略過(message非字串時err取name, name非字串時不帶name), 不使回覆中斷而讓使用者端永懸
         let { s, ch } = await openChannel(r)
-        for (let func of ['weirdMsg', 'weirdName']) {
+        for (let [func, output] of [['weirdMsg', { err: 'Error', name: 'Error' }], ['weirdName', { err: 'x' }]]) {
             let rw = await callRaw(s, ch, { token: 'ok', func })
             assert.strictEqual(rw.reject, true, func)
-            assert.deepStrictEqual(rw.output, { err: 'unknown error' }, func)
+            assert.deepStrictEqual(rw.output, output, func)
             assert.ok(!JSON.stringify(rw).includes('GETTER-SECRET-TEXT'), func)
         }
         let rn = await callRaw(s, ch, { token: 'ok', func: 'rejnull' })
@@ -692,11 +692,10 @@ describe('api-optcheck: 使用者端(WComorMqttClient)', function() {
     })
 
     it('opt各鍵給了而無效: 僅debug為true時警告交funLog(固定詞彙, 不含傳入之值), 其餘取預設; 未開debug則不警告', async function() {
-        //spec: opt.debug須恰為true才輸出警告; opt.funLog收(msg, { fn, reason, key }); 警告為固定詞彙, 不含傳入之值(K9)
+        //spec: opt.debug須恰為true才輸出警告; opt.funLog收(msg, { fn, reason, key }); 警告為固定詞彙, 不含傳入之值(K9); token給了而無效不屬本案(reject, 見api-token)
         let tag = 'w-comor-mqtt WComorMqttClient'
         let expects = [
             ['url', `[${tag}] invalid opt.url: must be a non-empty string, using default mqtt://localhost:8080`],
-            ['token', `[${tag}] invalid opt.token: must be a non-empty string, using default *`],
             ['open', `[${tag}] invalid opt.open: must be a function, using default none`],
             ['close', `[${tag}] invalid opt.close: must be a function, using default none`],
             ['error', `[${tag}] invalid opt.error: must be a function, using default none`],
@@ -710,7 +709,6 @@ describe('api-optcheck: 使用者端(WComorMqttClient)', function() {
                     logs.push({ msg, info })
                 },
                 url: 17, //非字串
-                token: 12345,
                 open: 'SECRET-OPEN',
                 close: 'SECRET-CLOSE',
                 error: 'SECRET-ERROR',
@@ -722,7 +720,7 @@ describe('api-optcheck: 使用者端(WComorMqttClient)', function() {
                     return [v.info.key, v.msg]
                 }), expects)
                 assert.ok(logs.every(function(v) {
-                    return v.info.fn === tag && v.info.reason === 'invalid' && !/SECRET|12345/.test(v.msg)
+                    return v.info.fn === tag && v.info.reason === 'invalid' && !/SECRET/.test(v.msg)
                 }))
             }
             else {

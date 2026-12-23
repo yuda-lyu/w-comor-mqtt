@@ -384,6 +384,16 @@ export async function openRaw({ port, portWeb, ws = false }) {
         sock.write(upgrade ? wsFrame(b) : b)
     }
 
+    //sendParts, 把各段位元組於同一次寫入送出(WebSocket者每段一則訊息), 使其同時到達伺服器
+    function sendParts(parts) {
+        if (closed) {
+            return
+        }
+        sock.write(Buffer.concat(parts.map(function(b) {
+            return upgrade ? wsFrame(b) : b
+        })))
+    }
+
     function sendRaw(b) {
         if (closed) {
             return
@@ -424,6 +434,7 @@ export async function openRaw({ port, portWeb, ws = false }) {
 
     return {
         send,
+        sendParts,
         sendRaw,
         packets,
         waitFor,
