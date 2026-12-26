@@ -141,18 +141,20 @@
     
     <dt class="tag-description">Description:</dt>
     <dd class="tag-description"><ul class="dummy"><li><p>建立MQTT使用者(Node.js與Browser)端物件</p>
-<p>給定opt於建立時讀取一次且不寫回。opt.token識別使用者: 給了而無效(含opt本身給了而非一般物件)時，回傳之Promise以固定訊息之錯誤reject，不建立連線、不讀其餘之鍵；其餘各鍵無效者取預設。呼叫伺服器端函數之Promise於下列情形reject，錯誤物件之code供程式判斷:
-'W_COMOR_INVALID_INPUT': 輸入無法序列化(如BigInt、循環參照)，或送出時拋錯，不送出，訊息為固定詞彙；
+<p>給定opt於建立時讀取一次且不寫回。opt.token識別使用者、opt.url決定連往何處: 給了而無效(含opt本身給了而非一般物件)時，回傳之Promise以固定訊息之錯誤reject，不建立連線、不讀其餘之鍵、不呼叫任何回呼；opt.debug與opt.funLog為診斷設定，先於三者讀取(debug為true時並先就未宣告之鍵輸出警告)，不在此限。其餘各鍵無效者取預設。呼叫伺服器端函數之Promise於下列情形reject(函數沒有正常完成者一律reject，不以resolve之內容表示失敗)，錯誤物件之code供程式判斷:
+'W_COMOR_INVALID_INPUT': 不送出。輸入無法傳輸，訊息為'can not serialize input': 無法序列化(如BigInt、循環參照)，或序列化後消失(函數、Symbol、toJSON回傳undefined者；undefined與未給者以null送出，不在此列)；或送出時拋錯；
 'W_COMOR_DISCONNECTED': 使用者端斷線期間之呼叫(不排隊，立即失敗)，或已送出而等待回覆時連線中斷，訊息不含原生錯誤之訊息；
-'W_COMOR_CLOSED': 已close；
-'W_COMOR_REMOTE_ERROR': 伺服器端函數reject或拋錯，錯誤訊息為伺服器端回傳之err，伺服器端之錯誤名稱與code分別為remoteName與remoteCode。
-伺服器端回傳之函數名稱清單須為陣列，非陣列者不採用，陣列內非字串或空字串之元素略過。</p></li></ul></dd>
+'W_COMOR_CLOSED': 已close，含於輸入序列化時由其toJSON或存取器呼叫close者；
+'W_COMOR_REMOTE_ERROR': 伺服器端回覆失敗，含伺服器端函數reject或拋錯、token驗證不通過('can not authenticate token')、找不到函數或該token不可用('can not find function')、取得該token可用之函數失敗('can not filter functions')、結果無法傳輸('can not serialize output')、回覆既無output亦無reject('invalid reply')，錯誤訊息為伺服器端回傳之err之文字，無文字時為'unknown error'；伺服器端函數之錯誤名稱與code有給者分別為remoteName與remoteCode。
+伺服器端函數自己resolve含err之資料者仍為resolve。</p>
+<p>每次連線後以函數名稱getFuncs向伺服器端取得函數名稱清單，回覆之output須為{ sys: 'sys', funcs: 陣列 }(自寫伺服器端者亦須如此)，其他形狀視為取得失敗，陣列內非字串或空字串之元素略過。名稱以路徑解讀(同lodash之toPath)，各層皆為一般物件('a.0'之a亦同，不是陣列)，'a.b'與'a[&quot;b&quot;]'等同指一處者只提供其一；上層名稱(如user)與其下層(如user.group)皆可用，綁定結果與清單之次序無關；下列名稱略過而不提供，其餘函數照常可用，皆不通知opt.error: 與函數本身之屬性同名者(如有user時之user.name、user.length)，任一段為constructor、prototype或__proto__者(整個略過，不留下空的上層)，以及路徑只有then一段者(操作物件由Promise交出，含名為then之函數者會被當成Promise；'then.x'與'a.then'照常)。取得清單失敗(驗證不通過、取得可用函數失敗、回覆非清單)時，opt.error每條連線恰收到一次code為'W_COMOR_REMOTE_ERROR'之錯誤，連線不中斷、不自行重試，回傳之Promise不落定；其後斷線者照常重連並重新取得。離線後每5秒重連一次。</p>
+<p>opt.open、opt.close、opt.error、opt.reconn拋錯者，不影響本套件之重連、取得函數名稱清單與各呼叫之落定；該錯誤不被隱藏，於下一輪事件迴圈原樣拋出，Node.js預設會使行程結束，不欲如此者須於回呼內自行攔下。</p></li></ul></dd>
     
 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WComorMqttClient.mjs.html">WComorMqttClient.mjs</a>, <a href="WComorMqttClient.mjs.html#line132">line 132</a>
+        <a href="WComorMqttClient.mjs.html">WComorMqttClient.mjs</a>, <a href="WComorMqttClient.mjs.html#line259">line 259</a>
     </li></ul></dd>
     
 
@@ -199,7 +201,7 @@
 
     <h5 class="h5-examples">Example</h5>
     
-    <pre class="prettyprint"><code>import WComorMqttClient from 'w-comor-mqtt/dist/w-comor-mqtt-client.umd.js'//optlet opt = {    url: 'mqtt://localhost:8080',    token: '*',    open: function() {        console.log('client: open')    },    close: function() {        console.log('client: close')    },    error: function(err) {        console.log('client: error:', err)    },    reconn: function() {        console.log('client: reconn')    },}//WComorMqttClient, 保留Promise之參考則可呼叫client.close()關閉使用者端let client = new WComorMqttClient(opt)client    .then(function(wo) {        console.log('client: funcs: ', wo)        function core(ps) {            wo.group.plus(ps)                .then(function(r) {                    console.log('client: plus(' + JSON.stringify(ps) + ')=' + r)                })                .catch(function(err) {                    console.log('client: plus: catch: ', err)                })            wo.group.div(ps)                .then(function(r) {                    console.log('client: div(' + JSON.stringify(ps) + ')=' + r)                })                .catch(function(err) {                    console.log('client: div: catch: ', err)                })            wo.add(ps)                .then(function(r) {                    console.log(`client: add(${JSON.stringify(ps)})=${r}`)                })                .catch(function(err) {                    console.log('client: add: catch: ', err)                })            wo.minu(ps)                .then(function(r) {                    console.log(`client: minu(${JSON.stringify(ps)})=${r}`)                })                .catch(function(err) {                    console.log('client: minu: catch: ', err)                })        }        let i = 100        setInterval(function() {            i += 1            core({                p1: i,                p2: 10,            })        }, 1000)    })    .catch(function(err) {        console.log('client: catch', err)    })</code></pre>
+    <pre class="prettyprint"><code>import WComorMqttClient from 'w-comor-mqtt/dist/w-comor-mqtt-client.umd.js'//optlet opt = {    url: 'mqtt://localhost:8080',    token: 'token-of-user',    open: function() {        console.log('client: open')    },    close: function() {        console.log('client: close')    },    error: function(err) {        console.log('client: error:', err)    },    reconn: function() {        console.log('client: reconn')    },}//WComorMqttClient, 保留Promise之參考則可呼叫client.close()關閉使用者端let client = new WComorMqttClient(opt)client    .then(function(wo) {        console.log('client: funcs: ', wo)        function core(ps) {            wo.group.plus(ps)                .then(function(r) {                    console.log('client: plus(' + JSON.stringify(ps) + ')=' + r)                })                .catch(function(err) {                    console.log('client: plus: catch: ', err)                })            wo.group.div(ps)                .then(function(r) {                    console.log('client: div(' + JSON.stringify(ps) + ')=' + r)                })                .catch(function(err) {                    console.log('client: div: catch: ', err)                })            wo.add(ps)                .then(function(r) {                    console.log(`client: add(${JSON.stringify(ps)})=${r}`)                })                .catch(function(err) {                    console.log('client: add: catch: ', err)                })            wo.minu(ps)                .then(function(r) {                    console.log(`client: minu(${JSON.stringify(ps)})=${r}`)                })                .catch(function(err) {                    console.log('client: minu: catch: ', err)                })        }        let i = 100        setInterval(function() {            i += 1            core({                p1: i,                p2: 10,            })        }, 1000)    })    .catch(function(err) {        console.log('client: catch', err)    })</code></pre>
 
 
 
@@ -309,7 +311,7 @@
                 </td>
             
 
-            <td class="description last"><p>輸入MQTT伺服器網址，須為非空字串，預設為'mqtt://localhost:8080'，若由瀏覽器Browser連線，則需連MQTT WebSocket伺服器</p></td>
+            <td class="description last"><p>輸入MQTT伺服器網址，未給(undefined、null)取預設'mqtt://localhost:8080'，若由瀏覽器Browser連線，則需連MQTT WebSocket伺服器；給了須為非空字串，否則(含讀取拋錯)回傳之Promise以Error('invalid opt.url: must be a non-empty string')reject，不改連預設網址；須為〔協定://主機〕之形式，協定可用'mqtt:'、'mqtts:'、'tcp:'、'ssl:'、'tls:'、'ws:'、'wss:'(不分大小寫)，主機只可含英數、'-'、'_'、'.'(其他語文之名稱先轉為'xn--'形式再判定；含其餘字元者底層套件會把主機截斷)或為方括號內之IPv6位址，不逾253字元且各段不逾63字元，埠須為1至65535或不寫；使用者名稱與密碼不使用，其內之/、\、?、#須以百分比編碼，未編碼者即為主機段之結束，網址因而無效或指向另一個主機；去頭尾空白後任何一處不可含空白或控制字元，須以百分比編碼；不符者(如'not a url'、漏寫協定之'localhost:8080'、其他協定之'http://主機'、斜線數不對之'ws:/主機'與'ws:///主機'、不含主機之'mqtt://'、範本字串忘了代入之'mqtt://${host}:8080')、無法解析者、首次建立連線即拋錯者，以Error('invalid opt.url: can not create a connection')reject並停止，不重試、不呼叫reconn與error(訊息皆不含傳入之值)；主機為IPv6者須帶方括號，如'ws://[::1]:8090'；網址內之使用者名稱與密碼一律不用，識別使用者只用opt.token</p></td>
         </tr>
 
     
@@ -349,7 +351,7 @@
                 </td>
             
 
-            <td class="description last"><p>輸入使用者認證用token，未給(undefined、null)取預設'<em>'；給了須為非空且可經encodeURIComponent編碼之字串(含孤立代理碼元者不可)，否則(含讀取拋錯)回傳之Promise以Error('invalid opt.token: must be a non-empty well-formed string')reject(訊息不含傳入之值)，opt給了而非一般物件則以Error('invalid opt: must be a readable object')reject。UTF-8編碼逾65535位元組者超過MQTT之欄位上限而無法連線: opt.error回報一次、不重連、回傳之Promise不落定。預設'</em>'</p></td>
+            <td class="description last"><p>輸入使用者認證用token，連線與每則請求皆只送出此值，不受opt.url內之使用者名稱與密碼影響，未給(undefined、null)取預設'<em>'；給了須為非空且可經encodeURIComponent編碼之字串(含孤立代理碼元者不可)，否則(含讀取拋錯)回傳之Promise以Error('invalid opt.token: must be a non-empty well-formed string')reject(訊息不含傳入之值)，opt給了而非一般物件則以Error('invalid opt: must be a readable object')reject。UTF-8編碼逾65535位元組者超過MQTT之欄位上限而無法連線: opt.error回報一次、不重連、回傳之Promise不落定。預設'</em>'</p></td>
         </tr>
 
     
@@ -372,6 +374,8 @@
             
                 <td class="attributes">
                 
+                    &lt;optional><br>
+                
 
                 
 
@@ -385,7 +389,7 @@
                 </td>
             
 
-            <td class="description last"><p>輸入監聽open函數</p></td>
+            <td class="description last"><p>輸入監聽open函數；拋錯之處置見上，opt.close、opt.error、opt.reconn亦同</p></td>
         </tr>
 
     
@@ -408,6 +412,8 @@
             
                 <td class="attributes">
                 
+                    &lt;optional><br>
+                
 
                 
 
@@ -421,7 +427,7 @@
                 </td>
             
 
-            <td class="description last"><p>輸入監聽close函數</p></td>
+            <td class="description last"><p>輸入監聽close函數；同一次斷線若另觸發opt.error，兩回呼之先後不保證</p></td>
         </tr>
 
     
@@ -444,6 +450,8 @@
             
                 <td class="attributes">
                 
+                    &lt;optional><br>
+                
 
                 
 
@@ -457,7 +465,7 @@
                 </td>
             
 
-            <td class="description last"><p>輸入監聽error函數</p></td>
+            <td class="description last"><p>輸入監聽error函數，同一次斷線若另觸發opt.close，兩回呼之先後不保證；傳入err: 連線層之錯誤為下層之原值(如連線時驗證不通過為mqtt之錯誤，code為數字5，其後不再重連；訂閱失敗為字串)，取得函數名稱清單失敗為code為'W_COMOR_REMOTE_ERROR'之Error(見上)</p></td>
         </tr>
 
     
@@ -479,6 +487,8 @@
 
             
                 <td class="attributes">
+                
+                    &lt;optional><br>
                 
 
                 
@@ -533,7 +543,7 @@
                 </td>
             
 
-            <td class="description last"><p>輸入是否於opt出現非預期輸入時輸出警告，須恰為true才生效，預設false</p></td>
+            <td class="description last"><p>輸入是否於opt出現非預期輸入(含未宣告之鍵)時輸出警告，debug、funLog兩鍵本身無效者除外(取預設而不警告)，須恰為true才生效，預設false</p></td>
         </tr>
 
     
@@ -571,7 +581,7 @@
                 </td>
             
 
-            <td class="description last"><p>輸入警告輸出函數，格式為(msg, { fn, reason, key })=&gt;{}，未給則用console.warn</p></td>
+            <td class="description last"><p>輸入opt無效(含未宣告之鍵)之警告輸出函數，格式為(msg, { fn, reason, key })=&gt;{}，opt.debug為true時才輸出，未給則用console.warn</p></td>
         </tr>
 
     
@@ -604,7 +614,7 @@
 
         
 <div class="param-desc">
-    <p>回傳Promise，resolve為映射伺服器端可用函數之物件，各函數輸入皆為單一物件，各函數回傳皆為Promise，用resolve與reject處理回傳結果；opt.token或opt無效時reject(見opt.token)，請一併處理.catch。呼叫之reject之err為Error物件，err.code可辨識原因，見上。此Promise另帶close函數(async)，呼叫後停止重連、使等待回覆之呼叫以'W_COMOR_CLOSED'失敗、結束全部連線，重複呼叫僅關閉一次，close後不再觸發open/close/error/reconn回調；請先保留此Promise之參考再接.then</p>
+    <p>回傳Promise，resolve為映射伺服器端可用函數之物件，各函數輸入皆為單一物件，各函數回傳皆為Promise，用resolve與reject處理回傳結果；opt、opt.token或opt.url無效時reject(見各鍵)，請一併處理.catch；取得函數名稱清單失敗者不落定，由opt.error通知。呼叫之reject之err為Error物件，err.code可辨識原因，見上。此Promise另帶close函數(async)，呼叫後停止重連、使等待回覆之呼叫以'W_COMOR_CLOSED'失敗、結束全部連線，重複呼叫(含關閉途中呼叫者)回傳同一個Promise，close後不再觸發open/close/error/reconn回調；請先保留此Promise之參考再接.then</p>
 </div>
 
 
@@ -642,19 +652,22 @@
     
     <dt class="tag-description">Description:</dt>
     <dd class="tag-description"><ul class="dummy"><li><p>建立MQTT伺服器</p>
-<p>給定opt於建立時讀取一次(非一般物件拋錯)，各鍵之處置: port、portWeb、authenticate、filterFuncs給了而無效者拒絕(不取預設，避免靜默放行或改綁他埠)，其餘各鍵無效者取預設。建構時之拒絕(opt無效)以回傳之Promise reject回應，不同步拋錯</p>
+<p>給定opt於建立時讀取一次，各鍵之處置: port、portWeb、host、authenticate、filterFuncs給了而無效者拒絕(不取預設，避免靜默放行、改綁他埠或他址)，其餘各鍵無效者取預設。建構時之拒絕(opt無效)與監聽失敗皆以回傳之Promise reject回應，不同步拋錯；未接住者會成為未處理之rejection而使行程結束，故須await或.catch</p>
+<p>身份驗證: opt.authenticate之結果(直接回傳或Promise之resolve值)恰為true才通過，其餘一律不通過(含1、'true'、{ err }、使用者物件等)，且須於opt.checkTimeoutMs內完成；連線時與每則請求以同一判定。連線時不通過者回CONNACK 5(使用者端收到後不再重連)，逾時者不回CONNACK而直接中斷連線(使用者端於5秒後重連)；請求不通過(含逾時)者回覆'can not authenticate token'，連線不中斷。要表達不通過請回傳false；拋錯、reject、逾時與非布林之結果代表檢查本身失敗，每次各回報一筆(見下)。同步函數執行中無法中斷，時限對其無效；逾時之非同步函數仍會跑完，其結果捨棄。未給opt.authenticate者任何連得上者皆可使用，於開始監聽前固定提示一次，不受opt.debug影響</p>
 <p>通道授權: 每個使用者端連線只准訂閱字面通道(以'topic|'開頭且其後非空、不含'+'與'#'之主題)，其餘主題(如'#'、'+'、'$SYS/#'、'$share/g/#'、無此字首者)之訂閱被拒(該主題之SUBACK為失敗碼128，連線不中斷；'topic|+'、'topic|#'等不合MQTT主題過濾式文法者由aedes於文法檢查時整包拒絕並中斷連線)。核准之通道只記於該連線自己之核准集合，隨連線結束而清除，不以client id為鍵，故同id之後續連線不承接，而clean為false時由持久化還原之訂閱亦不核准(使用者端須於連線後重新訂閱)；只准發布(含遺囑訊息)到該連線核准集合內之通道，其餘發布與保留訊息(retain)被拒(aedes中斷該連線)，取消訂閱即撤銷該通道之核准；遺囑: clean session(MQTT預設, 本套件之使用者端亦然)之連線其遺囑一律不發布(斷線時aedes先移除該連線之訂閱而撤銷通道核准, 之後才發布遺囑, 故遺囑被拒, 發往自己通道者亦然)，clean為false之連線則斷線時核准未撤銷, 發往其已訂閱通道之遺囑仍會發布, 但不論何種session, 遺囑只在連線未送DISCONNECT封包而結束(連線中斷、keep-alive逾時、協定錯誤)時才發布, 以正常DISCONNECT斷線者(aedes收到DISCONNECT即捨棄該連線之遺囑)一律不發布, 勿依賴遺囑訊息；訊息送達時再檢查一次，不在該連線核准集合內之通道不送(涵蓋混合訂閱封包中被拒之主題與持久化佇列之殘留訊息)。故使用者端只收得到自己訂閱之通道，通道名稱為使用者端連線時隨機產生者，知道他人通道之字面名稱者仍可訂閱該通道</p>
-<p>訂閱數上限: 每個使用者端連線同時訂閱之相異過濾式至多opt.maxSubscriptions個(預設10)，超出者不核准，該主題之SUBACK為失敗碼128且連線不中斷；已訂閱之主題重新訂閱不另占名額，取消訂閱即釋出名額，被授權拒絕者未成為訂閱故不累積占用(同一封包內超出上限之判定早於授權，依封包順序計，故同一個SUBSCRIBE封包內被授權拒絕之主題仍先占用該封包之名額，可使其後之過濾式因超出上限而得128，但該主題未成為訂閱，其後之封包不再占用)。本套件之使用者端每個連線只訂閱一個通道。上限以連線計，不限制單一來源之連線數</p>
+<p>訂閱數上限: 每個使用者端連線同時訂閱之相異過濾式至多opt.maxSubscriptions個(預設10)，超出者不核准，該主題之SUBACK為失敗碼128且連線不中斷；已訂閱之主題重新訂閱不另占名額，取消訂閱即釋出名額，被授權拒絕者未成為訂閱故不累積占用(同一封包內超出上限之判定早於授權，依封包順序計，故同一個SUBSCRIBE封包內被授權拒絕之主題仍先占用該封包之名額，可使其後之過濾式因超出上限而得128，但該主題未成為訂閱，其後之封包不再占用)。本套件之使用者端每個連線只訂閱一個通道。上限以連線計，不限制單一來源之連線數(由部署端之反向代理或防火牆限制)</p>
+<p>大小上限: 使用者端送來之單一MQTT封包(固定標頭加其後全部)至多opt.maxMessageBytes位元組，恰等於者照收，超過者中斷該連線且函數不執行(使用者端之該次呼叫以W_COMOR_DISCONNECTED失敗，5秒後重連)；對每一種封包生效，含帶token之連線封包，故須大於token與使用者端識別碼所占之大小，否則全部使用者端皆連不上；伺服器之回覆不受此限。portWeb另受ws套件單則訊息100 MiB之限制，設更大之值於該port無效，設較小之值者仍先收完一則WebSocket訊息再判定。通過驗證前，每條連線至多收取524288位元組且至多分4096次取得，超過即中斷；MQTT允許之最大連線封包(327699位元組)裝得下，但分段過多或經WebSocket拆成極小訊息而逾次數者除外。JSON之元素數與深度不另設限，只由上列位元組數間接限制</p>
 <p>MQTT協定版本: 只接受MQTT 3.1與3.1.1(本套件之使用者端為3.1.1)，其餘版本(含MQTT 5.0)之CONNECT直接中斷連線而不回CONNACK，不呼叫authenticate</p>
-<p>使用者端傳來之訊息須為JSON物件，非物件者(如null、數字、字串、陣列)與無法解析者不處理；函數名稱須為非空字串且同時為opt.funcs之函數與該token可用者；函數(含filterFuncs)reject或拋錯之值以wsemi cvErr轉為{ err, name, code }與reject旗標回覆: err恆為非空字串, name與code只在該值為錯誤時才可能有(code只收有限數字與非空字串), 憑證樣式與名稱為password等之鍵值先遮蔽, 函數與類別回'[Function]'(不傳原始碼), 不含stack與cause, 非錯誤之值取其文字(字串原樣, 有非空字串message之物件取該message, 其餘物件為JSON), 得不到任何文字時err為'unknown error'; 使用者端之該次呼叫以該錯誤reject；回覆之reject旗標只由本服務設定，不沿用請求所帶者；回覆內容無法序列化(如BigInt、循環參照)時改以{ err }與reject旗標回覆</p>
-<p>伺服器端回覆之驗證失敗、找不到函數與輸出無法序列化之錯誤訊息為固定詞彙('can not authenticate token'、'can not find function'、'can not serialize output')，不含使用者端傳入之token與函數名稱，亦不含原生錯誤訊息</p>
-<p>執行期失敗之回報：opt.onClientChange拋錯或回傳之Promise被拒絕、請求之處理與回覆之發佈失敗、兩個port於啟動後之error事件、broker之error事件、訂閱時讀取保留訊息失敗(該次訂閱之保留訊息中止送達，訂閱照常)、刪除舊遺囑失敗(連線與斷線照常進行)，皆不使行程結束(亦不影響連線與請求)，改交opt.funLog(msg, { fn, reason })回報，未給函數則用console.warn；reason為'onClientChange'、'execFunction'、'publish'、'authenticate'、'server'或'broker'；msg為固定詞彙加錯誤之安全摘要，如'[w-comor-mqtt WComorMqttServer] publish failed (Error EPIPE)'，只含錯誤類別與代碼，不含錯誤訊息、stack與請求內容。啟動失敗(埠被占用等)維持以回傳之Promise reject</p></li></ul></dd>
+<p>使用者端傳來之訊息須為JSON物件，非物件者(如null、數字、字串、陣列)與無法解析者不處理亦不回覆，其餘每則請求皆有回覆。回覆只含_id、output與reject，不含請求之token、func、input與其他鍵；函數正常完成者無reject，其餘情形reject一律為true，使用者端之該次呼叫以W_COMOR_REMOTE_ERROR失敗。每則請求依序: 驗證token、取得該token可用之函數名稱、判定函數名稱(須為非空字串且同時為opt.funcs之函數與該token可用者)、執行。函數reject或拋錯之值以wsemi cvErr轉為{ err, name, code }: err恆為非空字串, name與code只在該值為錯誤時才可能有(code只收有限數字與非空字串), 憑證樣式與名稱為password等之鍵值先遮蔽, 函數與類別回'[Function]'(不傳原始碼), 不含stack與cause, 非錯誤之值取其文字(字串原樣, 有非空字串message之物件取該message, 其餘物件為JSON), 得不到任何文字時err為'unknown error'；函數自己resolve含err之資料者仍為正常完成</p>
+<p>伺服器端自身之失敗以固定訊息回覆且皆帶reject旗標：'can not authenticate token'(驗證不通過)、'can not filter functions'(opt.filterFuncs拋錯、reject、逾時或結果非陣列)、'can not find function'(函數不存在或該token不可用)、'can not serialize output'(函數之結果無法傳輸: 函數、Symbol、toJSON回傳undefined者，以及含BigInt、循環參照、toJSON拋錯者；結果只序列化一次，送出者即所判定者)，不含使用者端傳入之token與函數名稱，亦不含原生錯誤訊息</p>
+<p>瀏覽器端port收到一般HTTP請求(未要求升級為WebSocket)時，不論路徑與方法皆回426 Upgrade Required並關閉該連線；方法為CONNECT者除外，由Node.js直接關閉連線而不回應</p>
+<p>執行期失敗之回報：opt.authenticate與opt.filterFuncs之檢查本身失敗(見上)、opt.onClientChange拋錯或回傳之Promise被拒絕、請求之處理與回覆之發佈失敗、兩個port於啟動後之error事件、broker之error事件、訂閱時讀取保留訊息失敗(該次訂閱之保留訊息中止送達，訂閱照常)、刪除舊遺囑失敗(連線與斷線照常進行)，皆不使行程結束(亦不影響其他連線與請求)，改交opt.funLog(msg, { fn, reason, errType, errCode }, err)回報，未給函數則用console.warn(msg, { fn, reason, errType, errCode })；msg為固定詞彙，如'[w-comor-mqtt WComorMqttServer] publish failed'；reason為'authenticate'、'filterFuncs'、'onClientChange'、'execFunction'、'publish'、'server'或'broker'；errType為錯誤類別，errCode只在代碼為wsemi允許者(系統錯誤代碼與逾時之'TIMEOUT'等)時才有此鍵；err為遮蔽憑證後之錯誤。前二個引數不含錯誤訊息、stack與請求內容，err則含錯誤訊息。檢查失敗之msg依情形為'authenticate failed'、'authenticate (timeout) failed'、'authenticate (result is not a boolean) failed'，filterFuncs者同式(非陣列為'filterFuncs (result is not an array) failed')。啟動失敗(埠被占用等)維持以回傳之Promise reject，不另回報</p></li></ul></dd>
     
 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="WComorMqttServer.mjs.html">WComorMqttServer.mjs</a>, <a href="WComorMqttServer.mjs.html#line142">line 142</a>
+        <a href="WComorMqttServer.mjs.html">WComorMqttServer.mjs</a>, <a href="WComorMqttServer.mjs.html#line256">line 256</a>
     </li></ul></dd>
     
 
@@ -710,22 +723,17 @@ function random(min, max) {
 let opt = {
     port: 8080, //for mqtt nodejs server
     portWeb: 8090, //for mqtt web server
-    authenticate: function(token) {
-        //使用token驗證使用者身份
-        return new Promise(function(resolve, reject) {
-            setTimeout(function() {
-                resolve(true)
-            }, 1000)
-        })
+    authenticate: async (token) => {
+        //只有true才通過, 其餘一律拒絕
+        return ['token-of-user', 'token-of-admin'].includes(token)
     },
-    filterFuncs: function(token, funcs) {
-        //使用token驗證使用者身份與過濾可用funcs
-        return new Promise(function(resolve, reject) {
-            funcs = funcs.filter(function(v) {
-                return v.indexOf('Hide') &lt; 0
-            })
-            resolve(funcs)
-        })
+    filterFuncs: async (token, funcs) => {
+        //逐一列出各使用者可呼叫之函數, 未列者(含日後新增之函數)維持不開放
+        let allow = ['group.plus', 'group.div', 'add', 'minu']
+        if (token === 'token-of-admin') {
+            allow = [...allow, 'reset']
+        }
+        return funcs.filter((v) => allow.includes(v))
     },
     onClientChange: function(clients, opt) {
         console.log(`Server[port:${opt.port}][port for web:${opt.portWeb}] now clients: ${clients.length}`)
@@ -752,7 +760,7 @@ let opt = {
                 }, random(100, 3000))
             })
         },
-        'addHide': function({ p1, p2 }) {
+        'reset': function({ p1, p2 }) {
             return new Promise(function(resolve, reject) {
                 setTimeout(function() {
                     resolve(p1 + p2)
@@ -772,6 +780,9 @@ let opt = {
 new WComorMqttServer(opt)
     .then(function(srv) {
         //srv.close()可關閉伺服器
+    })
+    .catch(function(err) {
+        console.log(err)
     })</code></pre>
 
 
@@ -902,7 +913,7 @@ new WComorMqttServer(opt)
                 </td>
             
 
-            <td class="description last"><p>輸入MQTT提供給nodejs服務的port，須為1~65535之整數(字串型整數亦可)，預設8080，給了而無效者(如0、70000、Infinity、'0x10'、1.5)拒絕而不取預設</p></td>
+            <td class="description last"><p>輸入MQTT提供給nodejs服務的port，須為0~65535之整數(字串型整數亦可)，預設8080，0為由系統配發(實際埠見回傳之port)，給了而無效者(如-1、70000、Infinity、'0x10'、1.5)拒絕而不取預設</p></td>
         </tr>
 
     
@@ -942,7 +953,45 @@ new WComorMqttServer(opt)
                 </td>
             
 
-            <td class="description last"><p>輸入MQTT提供給web服務的port，須為1~65535之整數，預設為opt.port+10，也就是8090，給了而無效者或預設值逾65535者拒絕</p></td>
+            <td class="description last"><p>輸入MQTT提供給web服務的port，須為0~65535之整數，預設為opt.port+10，也就是8090，opt.port為0時預設亦為0，0為由系統配發(實際埠見回傳之portWeb)，給了而無效者或預設值逾65535者拒絕</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>host</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">String</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入兩個port之監聽位址(主機名稱或IP)，須為非空字串，未給(undefined與null)則監聽全部網路介面，只供本機使用者應給'127.0.0.1'，給了而無效者拒絕invalid opt.host: must be a non-empty string，不改為監聽全部介面</p></td>
         </tr>
 
     
@@ -980,7 +1029,7 @@ new WComorMqttServer(opt)
                 </td>
             
 
-            <td class="description last"><p>輸入使用者身份認證函數，供伺服器端驗證之用，函數會傳入使用者端連線之token參數，回傳為Promise，resolve(true)為驗證通過，resolve(false)為驗證不通過，reject或拋錯視為驗證不通過，回傳非Promise者以其值之真假判定；連線時(CONNACK拒絕)與每則請求皆以同一判定。未給(undefined與null)則不驗證(全部通過)，給了而非函數者拒絕invalid opt.authenticate: must be a function(訊息固定、不含傳入之值，不改為不驗證)</p></td>
+            <td class="description last"><p>輸入使用者身份認證函數，供伺服器端驗證之用，函數會傳入使用者端連線之token參數，回傳布林值或Promise，結果恰為true才通過，其餘一律不通過，判定與時限見上；連線時與每則請求皆以同一判定。未給(undefined與null)則不驗證(全部通過)並於啟動時提示一次，給了而非函數者拒絕invalid opt.authenticate: must be a function(訊息固定、不含傳入之值，不改為不驗證)</p></td>
         </tr>
 
     
@@ -1018,7 +1067,47 @@ new WComorMqttServer(opt)
                 </td>
             
 
-            <td class="description last"><p>輸入依token過濾可用函數名稱之函數，傳入(token, funcs)，funcs為全部函數名稱之複本，回傳為Promise，resolve為該token可用之函數名稱陣列；每次呼叫皆依該呼叫之token計算，過濾結果只對該token有效，且呼叫函數時亦以該結果驗證；reject、拋錯或回傳非陣列時，該次呼叫以錯誤回覆；未給(undefined與null)則全部函數皆可用，給了而非函數者拒絕invalid opt.filterFuncs: must be a function(訊息固定、不含傳入之值，不改為全部可用)</p></td>
+            <td class="description last"><p>輸入依token過濾可用函數名稱之函數，傳入(token, funcs)，funcs為全部函數名稱之複本，回傳陣列或Promise，結果為該token可用之函數名稱陣列，宜逐一列出允許者，使日後新增之函數維持不開放；每次呼叫皆依該呼叫之token計算，過濾結果只對該token有效，且呼叫函數時亦以該結果驗證；reject、拋錯、逾opt.checkTimeoutMs或結果非陣列時，該次呼叫以固定訊息'can not filter functions'失敗，函數不執行；未給(undefined與null)則全部函數皆可用，給了而非函數者拒絕invalid opt.filterFuncs: must be a function(訊息固定、不含傳入之值，不改為全部可用)</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>checkTimeoutMs</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Integer</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>10000</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入opt.authenticate與opt.filterFuncs每次執行之時限(毫秒，各別計時)，須為1~2147483647之整數(字串型整數亦可)，未給或給了而無效者取預設10000，逾時視為不通過</p></td>
         </tr>
 
     
@@ -1058,7 +1147,47 @@ new WComorMqttServer(opt)
                 </td>
             
 
-            <td class="description last"><p>輸入伺服器端供使用者端呼叫之函數物件，各key為函數名稱，對應value為函數本體(非函數者略過)。各函數之輸入需為單一物件，而各函數回傳皆為Promise，可通過resolve與reject回傳結果，預設{}</p></td>
+            <td class="description last"><p>輸入伺服器端供使用者端呼叫之函數物件，各key為函數名稱，對應value為函數本體(非函數者略過)，須為一般物件(含Object.create(null)與import * as之模組命名空間)，類別實例、陣列等非一般物件視為未給，無法讀取者(讀取opt.funcs或其成員即拋錯、已撤銷之Proxy)拒絕invalid opt.funcs: must be a readable object。各函數之輸入需為單一物件，而各函數回傳皆為Promise，可通過resolve與reject回傳結果，執行不設時限。函數只收到input，不知道呼叫者是誰；input內自報之身分不可當成授權依據；opt.filterFuncs限制的是能呼叫哪些函數，不是能動哪些資料。名稱getFuncs為保留名稱(使用者端以此取得函數名稱清單)，不列入名單，有此函數者於啟動時提示一次，不受opt.debug影響，其餘函數照常。頂層名稱不可用then(使用者端略過該名稱而無法呼叫，因操作物件由Promise交出，含名為then之函數者會被當成Promise)，'then.x'與'a.then'可用；名稱任一段為constructor、prototype或__proto__者，使用者端亦略過。預設{}</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>maxMessageBytes</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Integer</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>104857600</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入使用者端送來之單一MQTT封包之位元組數上限，須為1~2147483647之整數(字串型整數亦可)，未給或給了而無效者取預設104857600(100 MiB)而不取不限，亦適用於帶token之連線封包，見上</p></td>
         </tr>
 
     
@@ -1136,7 +1265,7 @@ new WComorMqttServer(opt)
                 </td>
             
 
-            <td class="description last"><p>輸入使用者端連線數變更時之回呼函數，傳入(clients, opt)，clients為連線物件之複本，其拋錯或回傳被拒絕之Promise時不影響連線與請求，改交funLog回報(reason為'onClientChange')</p></td>
+            <td class="description last"><p>輸入使用者端連線數變更時之回呼函數，傳入(clients, opt)，clients為連線物件之複本，opt為呼叫端所給之原物件(port給0者其值仍為0，實際埠取自回傳物件)，其拋錯或回傳被拒絕之Promise時不影響連線與請求，改交funLog回報(reason為'onClientChange')</p></td>
         </tr>
 
     
@@ -1176,7 +1305,7 @@ new WComorMqttServer(opt)
                 </td>
             
 
-            <td class="description last"><p>輸入是否於opt出現非預期輸入時輸出警告，須恰為true才生效，預設false</p></td>
+            <td class="description last"><p>輸入是否於opt出現非預期輸入(含未宣告之鍵)時輸出警告，debug、funLog、logDetail三鍵本身無效者除外(取預設而不警告)，須恰為true才生效，預設false</p></td>
         </tr>
 
     
@@ -1214,7 +1343,47 @@ new WComorMqttServer(opt)
                 </td>
             
 
-            <td class="description last"><p>輸入警告與執行期失敗之輸出函數，格式為(msg, { fn, reason, key })=&gt;{}(執行期失敗之回報無key，見上)，其拋錯與回傳之rejection皆忽略，未給則用console.warn。opt無效之警告須opt.debug為true才輸出，執行期失敗之回報不受opt.debug影響</p></td>
+            <td class="description last"><p>輸入警告、提示與執行期失敗之輸出函數，其拋錯與回傳之rejection皆忽略，未給或非函數則用console.warn。引數有兩種形狀: 執行期失敗為(msg, { fn, reason, errType, errCode }, err)，啟動時之提示為(msg, { fn, reason })且reason為'noAuthenticate'(未設驗證)或'reservedName'(opt.funcs含保留名稱getFuncs)；opt無效之警告為(msg, { fn, reason, key })，須opt.debug為true才輸出。前兩者不受opt.debug影響</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>logDetail</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Boolean</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>false</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入未給opt.funLog時是否改以錯誤本身(遮蔽憑證後，含錯誤訊息)作為console.warn之第2引數，供除錯用，須恰為true才生效，預設false</p></td>
         </tr>
 
     
@@ -1247,7 +1416,7 @@ new WComorMqttServer(opt)
 
         
 <div class="param-desc">
-    <p>回傳Promise，於兩個port皆開始監聽後resolve為伺服器控制物件{ port, portWeb, close }，其中close為async函數，會關閉全部使用者端連線與兩個port，重複呼叫僅關閉一次；opt無效、或若port被占用等原因無法監聽則reject</p>
+    <p>回傳Promise，於兩個port皆開始監聽後resolve為伺服器控制物件{ port, portWeb, close }，port與portWeb為實際監聽之埠，close為async函數，會立即中斷全部連線(含尚未完成連線交握者)並關閉兩個port，重複呼叫(含於onClientChange內呼叫者)回傳同一個Promise，關閉動作恰一次，執行中之函數會跑完但不回覆；opt無效、或若port被占用等原因無法監聽則reject，須await或.catch</p>
 </div>
 
 
@@ -1289,7 +1458,7 @@ new WComorMqttServer(opt)
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Wed Dec 23 2026 19:16:49 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sat Dec 26 2026 16:02:46 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>
