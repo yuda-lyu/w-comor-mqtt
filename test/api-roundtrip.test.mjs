@@ -13,6 +13,7 @@ describe('api-roundtrip: 連線與函數映射之往返', function() {
 
     let srv = null
     let slog = null
+    let live = null
 
     before(async function() {
         let r = await startServerFree({
@@ -25,6 +26,7 @@ describe('api-roundtrip: 連線與函數映射之往返', function() {
         })
         srv = r.srv
         slog = r.log
+        live = r.live
         PORT = r.port
         PORT_WEB = r.portWeb
     })
@@ -88,7 +90,7 @@ describe('api-roundtrip: 連線與函數映射之往返', function() {
         assert.strictEqual(await withTimeout(wo.add({ p1: 7, p2: 8 }), 10000, 'add via ws'), 15)
     })
 
-    it('以不存在之函數名稱呼叫, 伺服器回傳固定詞彙{ err: "can not find function" }(不含請求之函數名稱)', async function() {
+    it('以不存在之函數名稱呼叫, 伺服器回傳固定詞彙{ err: "can not find function" }並帶reject旗標(不含請求之函數名稱)', async function() {
         //spec: 伺服器端無該函數時回傳err; 以原始MQTT連線驗證(映射物件無法呼叫不存在之函數)
         let c = await mqtt.connectAsync(`mqtt://localhost:${PORT}`, { clientId: 'raw-rpc-1', username: 'tok-raw', reconnectPeriod: 0 })
         c.on('error', function() {})
@@ -109,6 +111,7 @@ describe('api-roundtrip: 連線與函數映射之往返', function() {
         let res = await withTimeout(pm, 10000, 'rpc reply')
         assert.strictEqual(res._id, 'id-1')
         assert.deepStrictEqual(res.output, { err: 'can not find function' })
+        assert.strictEqual(res.reject, true)
         await c.endAsync()
     })
 
@@ -126,6 +129,20 @@ describe('api-roundtrip: 連線與函數映射之往返', function() {
             return slog.datas('clients').slice(-1)[0] === before
         }, 'clients -1 after disconnect')
         assert.strictEqual(slog.datas('clients').slice(-1)[0], before)
+    })
+
+    it('onClientChange之連線物件: 經web port連線者帶其升級請求(req), 經nodejs port連線者無', async function() {
+        //spec: opt.onClientChange(clients, opt)之clients為連線物件; 使用方可由其req取得瀏覽器端連線之升級請求(如標頭)
+        for (let [url, clientId, upgrade] of [[`ws://localhost:${PORT_WEB}`, 'raw-req-ws', 'websocket'], [`mqtt://localhost:${PORT}`, 'raw-req-tcp', undefined]]) {
+            let c = await mqtt.connectAsync(url, { clientId, username: 'tok-raw', reconnectPeriod: 0 })
+            c.on('error', function() {})
+            await waitUntil(function() {
+                return live().some((v) => v.id === clientId)
+            }, `${clientId} listed`)
+            let req = live().find((v) => v.id === clientId).req
+            assert.strictEqual(req === undefined ? undefined : req.headers.upgrade, upgrade, clientId)
+            await c.endAsync()
+        }
     })
 
 })

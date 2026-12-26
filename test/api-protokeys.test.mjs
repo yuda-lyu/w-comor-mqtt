@@ -66,7 +66,7 @@ describe('api-protokeys: 以Object.prototype同名字串為clientId或topic不�
         })
     }
 
-    it('以__proto__與constructor為函數名稱之RPC請求, 伺服器回傳can not find, 不當作函數執行', async function() {
+    it('以__proto__與constructor為函數名稱之RPC請求, 伺服器回傳can not find function並帶reject旗標, 不當作函數執行', async function() {
         //spec: 函數名稱來自網路, 僅白名單(opt.funcs之own key)內者可執行; 白名單外之輸入(含與Object.prototype同名者)被拒收
         let c = await mqtt.connectAsync(URL, { clientId: 'proto-rpc-1', username: 'tok-proto', reconnectPeriod: 0 })
         c.on('error', function() {})
@@ -92,6 +92,7 @@ describe('api-protokeys: 以Object.prototype同名字串為clientId或topic不�
             await withTimeout(pm, 10000, `reply of ${func}`)
             //spec: 回覆之錯誤訊息為固定詞彙, 不含使用者端傳入之函數名稱
             assert.deepStrictEqual(replies[_id].output, { err: 'can not find function' })
+            assert.strictEqual(replies[_id].reject, true)
         }
 
         await c.endAsync()

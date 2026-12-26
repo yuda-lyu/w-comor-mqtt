@@ -10,7 +10,7 @@ import { openRaw, openChannel, callRaw, encPublish, encConnect, encDisconnect } 
 
 //spec(src/WComorMqttServer.mjs jsdoc〈執行期失敗之回報〉, sgud/rule/rulebook.md R15):
 //  任何遠端輸入與使用端注入函數之結果(authenticate拋錯或拒絕, onClientChange拋錯或拒絕, server與broker之error事件, 兩個port之不合規位元組, 各種形狀之請求)皆不使行程結束,
-//  且不產生未處理之拒絕; 其後另一連線之呼叫仍正常; 失敗交opt.funLog回報, 回報與行程輸出皆不含原生錯誤訊息
+//  且不產生未處理之拒絕; 其後另一連線之呼叫仍正常; 失敗交opt.funLog回報, 其第1、2引數與行程輸出皆不含原生錯誤訊息(第3引數為遮蔽憑證後之錯誤)
 //可能使行程結束之案一律在子行程(test/tools/failChild.mjs)內跑, 父行程斷言子行程之離開碼與其後之呼叫
 const CHILD = path.join(path.dirname(fileURLToPath(import.meta.url)), 'tools', 'failChild.mjs')
 
@@ -116,10 +116,21 @@ async function startChild(scn) {
         get exitCode() {
             return exitCode
         },
+        //output, 被測物自身之輸出: 不含夾具以'@@ '協定行回傳之統計(其內有funLog之第3引數, 本即含錯誤訊息)
         get output() {
-            return out + err
+            return out.split(/\r?\n/).filter(function(line) {
+                return !line.startsWith('@@ ')
+            }).join('\n') + err
         },
     }
+}
+
+
+//heads, funLog各次之第1、2引數, 供斷言不含原生錯誤訊息
+function heads(logs) {
+    return JSON.stringify(logs.map(function(v) {
+        return [v.msg, v.info]
+    }))
 }
 
 
@@ -165,13 +176,13 @@ describe('api-failsafe: 遠端輸入與注入函數之結果不使伺服器行�
         }
     })
 
-    it('authenticate拋錯, 拒絕, 回傳非Promise: 連線(CONNACK)與每則請求皆視為驗證失敗或依其值之真假, 不懸置, 不結束行程, 不輸出原生錯誤文字', async function() {
-        //spec: authenticate同步拋錯或拒絕視為驗證失敗; 非Promise之回傳以其值之真假判定; 連線時與每則請求同一判定
+    it('authenticate拋錯, 拒絕, 直接回傳或resolve各種值: 連線(CONNACK)與每則請求皆恰為true才通過(1, "yes", {}, { err }亦不通過), 不懸置, 不結束行程, 不輸出原生錯誤文字', async function() {
+        //spec: 結果(直接回傳或Promise之resolve值)恰為true才通過, 其餘一律不通過; 連線時與每則請求以同一判定; 請求不通過者回覆帶reject旗標, 連線不中斷
         child = await startChild({ auth: 'multi' })
         let info = await child.ready
 
         //CONNACK: 各形狀之authenticate(username即token)
-        for (let [username, code] of [['throw', 5], ['reject', 5], ['sync-false', 5], ['nullret', 5], ['deny', 5], ['sync-true', 0], ['ok', 0]]) {
+        for (let [username, code] of [['throw', 5], ['reject', 5], ['sync-false', 5], ['nullret', 5], ['deny', 5], ['errobj', 5], ['one', 5], ['yes', 5], ['obj', 5], ['sync-true', 0], ['ok', 0]]) {
             let r = await openRaw({ port: info.port, portWeb: info.portWeb })
             r.send(encConnect({ clientId: `fs-ack-${username}`, username }))
             let ack = await r.waitFor(function(p) {
@@ -185,10 +196,10 @@ describe('api-failsafe: 遠端輸入與注入函數之結果不使伺服器行�
         //每則請求: token各形狀
         let c = await open(info)
         assert.strictEqual(c.ack.returnCode, 0)
-        for (let token of ['throw', 'reject', 'sync-false', 'nullret', 'deny']) {
+        for (let token of ['throw', 'reject', 'sync-false', 'nullret', 'deny', 'errobj', 'one', 'yes', 'obj']) {
             let r = await call(c.s, c.ch, { token, func: 'add', input: { p1: 1, p2: 2 } })
             assert.deepStrictEqual(r.output, { err: 'can not authenticate token' }, `token ${token}`)
-            assert.ok(!r.reject)
+            assert.strictEqual(r.reject, true, `token ${token}`)
         }
         for (let token of ['sync-true', 'ok']) {
             let r = await call(c.s, c.ch, { token, func: 'add', input: { p1: 1, p2: 2 } })
@@ -224,18 +235,18 @@ describe('api-failsafe: 遠端輸入與注入函數之結果不使伺服器行�
                 return v.reason === 'onClientChange'
             })
             assert.ok(rs.length >= 2, `expected >=2 onClientChange reports, got ${rs.length}`)
-            //回報之摘要只含固定詞彙與錯誤類別(wsemi getDiagBriefErr之text格式), 不含錯誤訊息
-            assert.ok(rs.every(function(v) {
-                return v.msg === '[w-comor-mqtt WComorMqttServer] onClientChange failed (Error)'
-            }), `unexpected report text: ${JSON.stringify(rs.map(function(v) {
-                return v.msg
-            }))}`)
+            //第1引數為固定詞彙, 第2引數只含錯誤之類別, 第3引數為該錯誤
+            for (let v of rs) {
+                assert.strictEqual(v.msg, '[w-comor-mqtt WComorMqttServer] onClientChange failed')
+                assert.deepStrictEqual(v.info, { fn: 'w-comor-mqtt WComorMqttServer', reason: 'onClientChange', errType: 'Error' })
+                assert.strictEqual(v.err.message, `OCC-SECRET-TEXT ${occ}`)
+            }
             assert.deepStrictEqual(stats.unhandled, [])
 
             let { code } = await child.stop()
             assert.strictEqual(code, 0)
             assert.ok(!child.output.includes('OCC-SECRET-TEXT'), 'raw error text must not be printed')
-            assert.ok(!JSON.stringify(stats.logs).includes('OCC-SECRET-TEXT'), 'raw error text must not enter funLog')
+            assert.ok(!heads(stats.logs).includes('OCC-SECRET-TEXT'), 'raw error text must not enter the first two arguments')
         })
     }
 
@@ -263,7 +274,9 @@ describe('api-failsafe: 遠端輸入與注入函數之結果不使伺服器行�
             let c = await open(info)
             assert.strictEqual((await call(c.s, c.ch, { token: 'ok', func: 'add', input: { p1: 1, p2: 1 } })).output, 2)
             let stats = await child.cmd('stats')
-            assert.ok(stats.logs.length >= 1, 'funLog must have been called')
+            assert.ok(stats.logs.some(function(v) {
+                return v.reason === 'onClientChange'
+            }), 'funLog must have been called for onClientChange')
             assert.deepStrictEqual(stats.unhandled, [])
             let { code } = await child.stop()
             assert.strictEqual(code, 0)
@@ -293,8 +306,17 @@ describe('api-failsafe: 遠端輸入與注入函數之結果不使伺服器行�
         assert.deepStrictEqual(reasons.filter(function(r) {
             return r === 'broker'
         }), ['broker'])
-        assert.ok(!JSON.stringify(stats.logs).includes('EMIT-SECRET-TEXT'), 'raw error text must not enter funLog')
-        assert.ok(!JSON.stringify(stats.logs).includes('hunter2pw'))
+        assert.ok(!heads(stats.logs).includes('EMIT-SECRET-TEXT'), 'raw error text must not enter the first two arguments')
+        assert.ok(!JSON.stringify(stats.logs).includes('hunter2pw'), 'credential must be masked in every argument')
+        assert.deepStrictEqual(stats.logs.filter(function(v) {
+            return v.reason === 'server' || v.reason === 'broker'
+        }).map(function(v) {
+            return [v.msg, v.info.errType, v.err.message]
+        }), [
+            ['[w-comor-mqtt WComorMqttServer] server error failed', 'Error', 'EMIT-SECRET-TEXT password=***'],
+            ['[w-comor-mqtt WComorMqttServer] server error failed', 'Error', 'EMIT-SECRET-TEXT password=***'],
+            ['[w-comor-mqtt WComorMqttServer] broker error failed', 'Error', 'EMIT-SECRET-TEXT password=***'],
+        ])
         assert.deepStrictEqual(stats.unhandled, [])
 
         //既有連線與新連線之呼叫皆正常

@@ -195,7 +195,7 @@ describe('api-reject: 伺服器端函數之拒絕與各種回傳值', function()
 describe('api-reject: filterFuncs拒絕時使用者端收到錯誤', function() {
 
     it('getFuncs時filterFuncs reject: 使用者端opt.error收到W_COMOR_REMOTE_ERROR(不靜默等待)', async function() {
-        //spec: 伺服器端處理請求時之拒絕以reject回覆, 使用者端取得函數之流程亦同
+        //spec: filterFuncs失敗以固定訊息(不含其錯誤文字)與reject旗標回覆, 使用者端取得函數之流程以opt.error通知
         let s = await startServerFree({
             filterFuncs: function() {
                 return Promise.reject(new Error('filter boom'))
@@ -205,7 +205,7 @@ describe('api-reject: filterFuncs拒絕時使用者端收到錯誤', function() 
         await c.log.wait('error', 1)
         let err = c.log.datas('error')[0]
         assert.strictEqual(err.code, 'W_COMOR_REMOTE_ERROR')
-        assert.strictEqual(err.message, 'filter boom')
+        assert.strictEqual(err.message, 'can not filter functions')
         assert.strictEqual(c.log.count('open'), 1)
         await closeClients()
         await s.srv.close()

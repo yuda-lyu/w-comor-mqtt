@@ -66,6 +66,19 @@ export function createEventLog() {
 
 
 /**
+ * 將funLog收到之引數轉為可經JSON傳輸之紀錄, 供夾具回報: n為引數個數, msg與info為第1、2引數, reason為info.reason, err為第3引數(錯誤轉為{ name, message, code }, 未給者無此鍵)
+ */
+export function toLogRecord(args) {
+    let [msg, info, err] = args
+    let r = { n: args.length, msg, info, reason: info ? info.reason : undefined }
+    if (args.length > 2) {
+        r.err = err instanceof Error ? { name: err.name, message: err.message, code: err.code } : { value: String(err) }
+    }
+    return r
+}
+
+
+/**
  * 等待條件成立, 條件為被測物可觀察之狀態(例如函數映射已重新綁定), 輪詢間隔僅影響偵測延遲, 不是斷言之一部分
  * fn可為async函數(以結算之值判定, 拒絕即向外拋出); ms不中斷尚未結算之判定
  */
@@ -120,11 +133,12 @@ export function makeFuncs() {
 
 
 /**
- * 啟動伺服器, 回傳{ srv, log }, log記錄onClientChange之使用者端數量(type='clients')與authenticate收到之token(type='token')
+ * 啟動伺服器, 回傳{ srv, log, live }, log記錄onClientChange之使用者端數量(type='clients')與authenticate收到之token(type='token'), live()為伺服器端目前登錄之連線物件
  * port與extra.portWeb皆須給(取自getFreePorts, 不寫死); 供關閉後以同一組port再啟動之案使用, 只啟動一次者用startServerFree
  */
 export async function startServer(port, extra = {}) {
     let log = createEventLog()
+    let current = []
 
     //extra.verify(token)回傳true/false決定是否通過驗證, 預設全過
     let { verify, ...rest } = extra
@@ -140,11 +154,18 @@ export async function startServer(port, extra = {}) {
             return Promise.resolve(verify ? verify(token) : true)
         },
         onClientChange: function(clients) {
+            current = clients
             log.push('clients', clients.length)
         },
         ...rest,
     })
-    return { srv, log }
+    return {
+        srv,
+        log,
+        live: function() {
+            return current
+        },
+    }
 }
 
 

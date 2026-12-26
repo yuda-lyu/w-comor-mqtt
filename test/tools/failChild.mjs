@@ -2,6 +2,7 @@ import readline from 'readline'
 import net from 'net'
 import http from 'http'
 import WComorMqttServer from '../../src/WComorMqttServer.mjs'
+import { toLogRecord } from './helper.mjs'
 
 
 /**
@@ -75,6 +76,18 @@ function authenticate(token) {
     if (token === 'nullret') {
         return undefined
     }
+    if (token === 'errobj') {
+        return Promise.resolve({ err: 'AUTH-SECRET-TEXT errobj' })
+    }
+    if (token === 'one') {
+        return 1
+    }
+    if (token === 'yes') {
+        return Promise.resolve('yes')
+    }
+    if (token === 'obj') {
+        return {}
+    }
     if (token === 'deny') {
         return Promise.resolve(false)
     }
@@ -100,8 +113,8 @@ function onClientChange(clients) {
 }
 
 
-function funLog(msg, info) {
-    logs.push({ msg, reason: info ? info.reason : undefined })
+function funLog(...args) {
+    logs.push(toLogRecord(args))
     if (scn.log === 'throw') {
         throw new Error('LOG-SECRET-TEXT throw')
     }

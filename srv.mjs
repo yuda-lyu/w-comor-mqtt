@@ -8,22 +8,17 @@ function random(min, max) {
 let opt = {
     port: 8080, //for mqtt nodejs server
     portWeb: 8090, //for mqtt web server
-    authenticate: function(token) {
-        //使用token驗證使用者身份
-        return new Promise(function(resolve, reject) {
-            setTimeout(function() {
-                resolve(true)
-            }, 1000)
-        })
+    authenticate: async (token) => {
+        //只有true才通過, 其餘一律拒絕
+        return ['token-of-user', 'token-of-admin'].includes(token)
     },
-    filterFuncs: function(token, funcs) {
-        //使用token驗證使用者身份與過濾可用funcs
-        return new Promise(function(resolve, reject) {
-            funcs = funcs.filter(function(v) {
-                return v.indexOf('Hide') < 0
-            })
-            resolve(funcs)
-        })
+    filterFuncs: async (token, funcs) => {
+        //逐一列出各使用者可呼叫之函數, 未列者(含日後新增之函數)維持不開放
+        let allow = ['group.plus', 'group.div', 'add', 'minu']
+        if (token === 'token-of-admin') {
+            allow = [...allow, 'reset']
+        }
+        return funcs.filter((v) => allow.includes(v))
     },
     onClientChange: function(clients, opt) {
         console.log(`Server[port:${opt.port}][port for web:${opt.portWeb}] now clients: ${clients.length}`)
@@ -50,7 +45,7 @@ let opt = {
                 }, random(100, 3000))
             })
         },
-        'addHide': function({ p1, p2 }) {
+        'reset': function({ p1, p2 }) {
             return new Promise(function(resolve, reject) {
                 setTimeout(function() {
                     resolve(p1 + p2)
@@ -68,9 +63,15 @@ let opt = {
 }
 
 new WComorMqttServer(opt)
+    .catch(function(err) {
+        console.log('server[port:8080]: can not start', err)
+    })
 
 opt.port = 8081
 opt.portWeb = 8091
 new WComorMqttServer(opt)
+    .catch(function(err) {
+        console.log('server[port:8081]: can not start', err)
+    })
 
 //node srv.mjs

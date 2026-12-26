@@ -1,6 +1,6 @@
 import { Aedes } from 'aedes'
 import WComorMqttServer from '../../src/WComorMqttServer.mjs'
-import { makeFuncs, createEventLog } from './helper.mjs'
+import { makeFuncs, createEventLog, toLogRecord } from './helper.mjs'
 import { openChannel, callRaw } from './rawMqtt.mjs'
 
 
@@ -22,13 +22,15 @@ Aedes.createBroker = async function(...args) {
     return broker
 }
 
-function funLog(msg, info) {
-    obs.logs.push({ msg, reason: info ? info.reason : undefined })
+function funLog(...args) {
+    obs.logs.push(toLogRecord(args))
     log.push('log')
 }
 
 let [port, portWeb] = process.argv.slice(3).map(Number)
-let srv = await new WComorMqttServer({ port, portWeb, funcs: makeFuncs(), funLog })
+
+//authenticate須給: 未給者啟動時即有一則提示, 會使log.wait('log')提早放行
+let srv = await new WComorMqttServer({ port, portWeb, authenticate: () => true, funcs: makeFuncs(), funLog })
 
 let scenes = {
 

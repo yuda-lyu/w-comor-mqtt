@@ -3,7 +3,7 @@ import WComorMqttClient from './src/WComorMqttClient.mjs'
 
 let opt = {
     url: 'mqtt://localhost:8081',
-    token: '*',
+    token: 'token-of-user',
     open: function() {
         console.log('client nodejs[port:8081]: open')
     },

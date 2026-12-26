@@ -69,9 +69,9 @@ function pkt(first, body) {
 
 
 /**
- * CONNECT封包, version為協定等級(3為MQTT 3.1, 4為3.1.1(預設), 5為5.0), 版本5另帶空之屬性區段
+ * CONNECT封包, version為協定等級(3為MQTT 3.1, 4為3.1.1(預設), 5為5.0), 版本5另帶空之屬性區段; username與password給了才設其旗標與欄位(password排在username之後)
  */
-export function encConnect({ clientId = '', username, clean = true, keepalive = 60, will, version = 4 } = {}) {
+export function encConnect({ clientId = '', username, password, clean = true, keepalive = 60, will, version = 4 } = {}) {
     let flags = 0
     if (clean) {
         flags |= 0x02
@@ -86,6 +86,9 @@ export function encConnect({ clientId = '', username, clean = true, keepalive = 
     if (username !== undefined) {
         flags |= 0x80
     }
+    if (password !== undefined) {
+        flags |= 0x40
+    }
     let props = version === 5 ? [Buffer.from([0])] : []
     let parts = [encStr(version === 3 ? 'MQIsdp' : 'MQTT'), Buffer.from([version, flags]), u16(keepalive), ...props, encStr(clientId)]
     if (will) {
@@ -94,6 +97,9 @@ export function encConnect({ clientId = '', username, clean = true, keepalive = 
     }
     if (username !== undefined) {
         parts.push(encStr(username))
+    }
+    if (password !== undefined) {
+        parts.push(encStr(password))
     }
     return pkt(0x10, Buffer.concat(parts))
 }
@@ -202,16 +208,24 @@ function decode(buf) {
 }
 
 
-//wsFrame, 使用者端送出之遮罩二進位框(opcode 2)
-function wsFrame(payload) {
+/**
+ * 使用者端送出之遮罩二進位框(opcode 2), 內容長度依其大小以7、16或64位元編碼; 供把合規之框與不合規之位元組於同一次sendRaw送出
+ */
+export function wsFrame(payload) {
     let mask = crypto.randomBytes(4)
     let n = payload.length
     let head = null
     if (n < 126) {
         head = Buffer.from([0x82, 0x80 | n])
     }
-    else {
+    else if (n < 65536) {
         head = Buffer.from([0x82, 0x80 | 126, (n >> 8) & 0xff, n & 0xff])
+    }
+    else {
+        head = Buffer.alloc(10)
+        head[0] = 0x82
+        head[1] = 0x80 | 127
+        head.writeBigUInt64BE(BigInt(n), 2)
     }
     let masked = Buffer.alloc(n)
     for (let i = 0; i < n; i++) {
@@ -262,16 +276,21 @@ function wsUnframe(buf) {
 }
 
 
+/** 不合規之WebSocket框: 使用者端送出之框必須遮罩, 此為未遮罩者 */
+export const WS_BAD_FRAME = Buffer.from([0x82, 0x01, 0x10])
+
+
 /**
  * 開啟一條原始連線(不送CONNECT, 由呼叫端以send送出), ws為true時經WebSocket埠(先完成HTTP升級, 其後之send以WebSocket框包裝)
  * 回傳物件: send(Buffer)、sendRaw(Buffer, 不包WebSocket框)、packets(已解出之封包)、waitFor(判斷函數, ms)、closed(連線是否已結束)、closedPm、halfClose()、end()
  * halfClose()為本端送完已寫入之位元組後送出FIN(不中斷連線): 伺服器讀完全部位元組並處理後才會結束連線, closedPm之結算即「伺服器已處理完本端送出之位元組」之事件; end()則立即中斷連線
+ * stay為true時本端不配合關閉: 收到WebSocket關閉框或FIN皆不結束本端連線(故closedPm不因伺服器端中斷而結算, 伺服器端是否已中斷須另於伺服器端觀察), 由呼叫端以end()結束; closeFramePm於收到WebSocket關閉框時結算
  */
-export async function openRaw({ port, portWeb, ws = false }) {
+export async function openRaw({ port, portWeb, ws = false, stay = false }) {
     //ws: false連TCP埠; true連WebSocket埠並完成升級(其後send以WebSocket框包裝); 'raw'連WebSocket埠但不升級(供送出不合HTTP之位元組)
     let toWeb = ws === true || ws === 'raw'
     let upgrade = ws === true
-    let sock = net.connect({ host: '127.0.0.1', port: toWeb ? portWeb : port })
+    let sock = net.connect({ host: '127.0.0.1', port: toWeb ? portWeb : port, allowHalfOpen: stay })
     opened.push(sock)
     let packets = []
     let waiters = []
@@ -284,6 +303,10 @@ export async function openRaw({ port, portWeb, ws = false }) {
     let resolveClosed = null
     let closedPm = new Promise(function(resolve) {
         resolveClosed = resolve
+    })
+    let resolveCloseFrame = null
+    let closeFramePm = new Promise(function(resolve) {
+        resolveCloseFrame = resolve
     })
 
     function flush() {
@@ -359,7 +382,10 @@ export async function openRaw({ port, portWeb, ws = false }) {
             feed(c)
         }
         if (r.close) {
-            sock.destroy()
+            resolveCloseFrame(true)
+            if (!stay) {
+                sock.destroy()
+            }
         }
     })
 
@@ -441,6 +467,7 @@ export async function openRaw({ port, portWeb, ws = false }) {
         halfClose,
         end,
         closedPm,
+        closeFramePm,
         get closed() {
             return closed
         },

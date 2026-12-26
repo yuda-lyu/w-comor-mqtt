@@ -7,13 +7,14 @@ import maskDiagErr from 'wsemi/src/maskDiagErr.mjs'
 import WComorMqttServer from '../src/WComorMqttServer.mjs'
 import WComorMqttClient from '../src/WComorMqttClient.mjs'
 import { startServerFree, getFreePorts, expectRejects, withTimeout, makeFuncs } from './tools/helper.mjs'
+import { resetWarned } from './tools/kit.mjs'
 import { openChannel, callRaw, encPublish } from './tools/rawMqtt.mjs'
 
 
 //spec(src/WComorMqttServer.mjs, src/WComorMqttClient.mjs jsdoc; sgud/rule/rulebook.md R16與R17):
 //  opt於建立時讀取一次(非一般物件之opt, port, portWeb, authenticate, filterFuncs給了而無效者皆於建構時以Promise reject拒絕, 不改為預設)
-//  回覆之錯誤訊息為固定詞彙(can not authenticate token, can not find function, can not serialize output), 不含輸入與原生錯誤文字
-//  函數名稱須為非空字串且同時為opt.funcs之自有函數與該token可用者; opt.funcs非物件視為未給; filterFuncs非陣列之結果以錯誤回覆
+//  回覆之錯誤訊息為固定詞彙(can not authenticate token, can not filter functions, can not find function, can not serialize output)且皆帶reject旗標, 不含輸入與原生錯誤文字
+//  函數名稱須為非空字串且同時為opt.funcs之自有函數與該token可用者; opt.funcs非一般物件視為未給; filterFuncs之結果非陣列、拋錯、拒絕皆以同一固定訊息回覆
 //  使用者端不寫回呼叫端之opt, opt只讀取一次, 輸入無法序列化以W_COMOR_INVALID_INPUT拒絕, W_COMOR_DISCONNECTED不帶原生錯誤文字, 不採用非陣列之函數清單
 
 
@@ -79,13 +80,13 @@ describe('api-optcheck: 伺服器opt之建構時檢查', function() {
         }
     })
 
-    it('port給了而無效(0, 負數, 逾65535, 小數, 非數字字串, 十六進位字串, 空字串, Infinity, NaN, 布林, 物件, 陣列): 拒絕, 不取預設8080, 亦不留下已綁定之port', async function() {
-        //spec: opt.port須為1~65535之整數(字串型整數亦可), 給了而無效者拒絕
+    it('port給了而無效(負數, 逾65535, 小數, 非數字字串, 十六進位字串, 空字串, Infinity, NaN, 布林, 物件, 陣列): 拒絕, 不取預設8080, 亦不留下已綁定之port', async function() {
+        //spec: opt.port須為0~65535之整數(字串型整數亦可), 給了而無效者拒絕(0為由系統配發, 見api-start)
         let [, portWeb] = await getFreePorts(2)
-        for (let v of [0, -1, 65536, 70000, 1.5, '0x10', 'abc', '', Infinity, NaN, true, {}, []]) {
+        for (let v of [-1, 65536, 70000, 1.5, '0x10', 'abc', '', Infinity, NaN, true, {}, []]) {
             await expectRejects(function() {
                 return new WComorMqttServer({ port: v, portWeb })
-            }, 'invalid opt.port: must be an integer from 1 to 65535')
+            }, 'invalid opt.port: must be an integer from 0 to 65535')
         }
         assert.strictEqual(await isPortFree(portWeb), true, 'portWeb must not be left bound')
     })
@@ -93,10 +94,10 @@ describe('api-optcheck: 伺服器opt之建構時檢查', function() {
     it('portWeb給了而無效: 拒絕, 且port不留下已綁定之綁定', async function() {
         //spec: opt.portWeb同port之規則
         let [port] = await getFreePorts(2)
-        for (let v of [0, -1, 65536, 1.5, 'abc', '', Infinity, NaN, true, {}, []]) {
+        for (let v of [-1, 65536, 1.5, 'abc', '', Infinity, NaN, true, {}, []]) {
             await expectRejects(function() {
                 return new WComorMqttServer({ port, portWeb: v })
-            }, 'invalid opt.portWeb: must be an integer from 1 to 65535')
+            }, 'invalid opt.portWeb: must be an integer from 0 to 65535')
         }
         assert.strictEqual(await isPortFree(port), true, 'port must not be left bound')
     })
@@ -105,7 +106,7 @@ describe('api-optcheck: 伺服器opt之建構時檢查', function() {
         //spec: opt.portWeb預設為opt.port+10, 逾65535者拒絕
         await expectRejects(function() {
             return new WComorMqttServer({ port: 65535 })
-        }, 'invalid opt.portWeb: must be an integer from 1 to 65535, the default opt.port + 10 is out of range')
+        }, 'invalid opt.portWeb: must be an integer from 0 to 65535, the default opt.port + 10 is out of range')
 
         //找一對port與port+10皆可用者
         let p = 0
@@ -145,7 +146,7 @@ describe('api-optcheck: 伺服器opt之建構時檢查', function() {
         }
         await expectRejects(function() {
             return new WComorMqttServer({ port: 65526 })
-        }, 'invalid opt.portWeb: must be an integer from 1 to 65535, the default opt.port + 10 is out of range')
+        }, 'invalid opt.portWeb: must be an integer from 0 to 65535, the default opt.port + 10 is out of range')
     })
 
     it('port與portWeb皆未給(opt為{}, 或opt本身未給: undefined, null): 預設為8080與8090(啟動成功者其port與portWeb為該值; 該埠被他行程占用而失敗者, 錯誤所指之埠亦為該值)', async function() {
@@ -173,6 +174,7 @@ describe('api-optcheck: 伺服器opt之建構時檢查', function() {
     it('未開debug(省略或false)時opt無效不產生警告(funLog收不到reason為invalid者)', async function() {
         //spec: 無效opt之警告只在opt.debug恰為true時輸出
         for (let debug of [undefined, false, 'true', 1]) {
+            resetWarned()
             let logs = []
             let [port, portWeb] = await getFreePorts(2)
             let srv = await new WComorMqttServer({
@@ -194,6 +196,7 @@ describe('api-optcheck: 伺服器opt之建構時檢查', function() {
 
     it('debug為true時opt無效之警告交funLog(不含傳入之值)', async function() {
         //spec: opt.debug須恰為true才輸出警告; opt.funLog收(msg, { fn, reason, key })
+        resetWarned()
         let logs = []
         let [port, portWeb] = await getFreePorts(2)
         let srv = await new WComorMqttServer({
@@ -203,6 +206,7 @@ describe('api-optcheck: 伺服器opt之建構時檢查', function() {
             funLog: function(msg, info) {
                 logs.push({ msg, info })
             },
+            authenticate: () => true, //未給者另有一則不屬opt無效之提示
             funcs: 'SECRET-FUNCS-VALUE',
             onClientChange: 12345,
         })
@@ -214,7 +218,7 @@ describe('api-optcheck: 伺服器opt之建構時檢查', function() {
         }
         assert.deepStrictEqual(got, {
             onClientChange: `[${tag}] invalid opt.onClientChange: must be a function, using default none`,
-            funcs: `[${tag}] invalid opt.funcs: must be an object, using default none`,
+            funcs: `[${tag}] invalid opt.funcs: must be a plain object, using default none`,
         })
         assert.ok(logs.every(function(v) {
             return v.info.fn === 'w-comor-mqtt WComorMqttServer' && v.info.reason === 'invalid' && !v.msg.includes('SECRET-FUNCS-VALUE') && !v.msg.includes('12345')
@@ -265,16 +269,12 @@ describe('api-optcheck: opt.funcs與filterFuncs之處理(函數清單與函數�
         assert.strictEqual(await isPortFree(portWeb), true)
     })
 
-    it('函數清單只含opt.funcs之自有且為函數之鍵(不含繼承者, 非函數之值, Symbol鍵), 呼叫繼承者與非函數者皆為can not find function', async function() {
+    it('函數清單只含opt.funcs之自有且為函數之鍵(不含Object.prototype之鍵名, 非函數之值, Symbol鍵), 呼叫該等名稱者皆為can not find function並帶reject旗標', async function() {
         //spec: 清單只含自有且為函數之鍵
-        let proto = {
-            inherited: function() {
-                return Promise.resolve('INHERITED')
+        let funcs = {
+            own: function() {
+                return Promise.resolve('OWN')
             },
-        }
-        let funcs = Object.create(proto)
-        funcs.own = function() {
-            return Promise.resolve('OWN')
         }
         funcs.num = 5
         funcs.str = 'text'
@@ -287,8 +287,10 @@ describe('api-optcheck: opt.funcs與filterFuncs之處理(函數清單與函數�
         try {
             assert.deepStrictEqual(await getFuncsOf(r), ['own'])
             let { s, ch } = await openChannel(r)
-            for (let func of ['inherited', 'num', 'str', 'nul', 'obj', 'own2']) {
-                assert.deepStrictEqual((await callRaw(s, ch, { token: 'ok', func })).output, { err: 'can not find function' }, func)
+            for (let func of ['toString', 'constructor', 'hasOwnProperty', 'num', 'str', 'nul', 'obj', 'own2']) {
+                let rep = await callRaw(s, ch, { token: 'ok', func })
+                assert.deepStrictEqual(rep.output, { err: 'can not find function' }, func)
+                assert.strictEqual(rep.reject, true, func)
             }
             assert.strictEqual((await callRaw(s, ch, { token: 'ok', func: 'own' })).output, 'OWN')
             s.end()
@@ -298,8 +300,8 @@ describe('api-optcheck: opt.funcs與filterFuncs之處理(函數清單與函數�
         }
     })
 
-    it('filterFuncs回傳非陣列或拋錯或拒絕: 該次呼叫以錯誤回覆(reject旗標), 不使請求懸置, 回覆不含filterFuncs回傳之值, 憑證被遮蔽; 回傳之名稱只保留opt.funcs內者', async function() {
-        //spec: filterFuncs reject, 拋錯或回傳非陣列時, 該次呼叫以錯誤回覆; 回覆之錯誤訊息經maskDiagErr遮蔽憑證
+    it('filterFuncs回傳非陣列或拋錯或拒絕: 該次呼叫以固定訊息can not filter functions回覆(reject旗標), 不使請求懸置, 回覆不含其回傳之值與錯誤文字; 回傳之名稱只保留opt.funcs內者', async function() {
+        //spec: filterFuncs reject, 拋錯或結果非陣列時, 該次呼叫以固定訊息'can not filter functions'失敗, 函數不執行; 原因只於伺服器端回報(見api-access)
         let r = await startServerFree({
             filterFuncs: function(token, funcs) {
                 if (token === 'f-str') {
@@ -332,20 +334,22 @@ describe('api-optcheck: opt.funcs與filterFuncs之處理(函數清單與函數�
                 for (let func of ['getFuncs', 'add']) {
                     let rep = await callRaw(s, ch, { token, func, input: { p1: 1, p2: 2 } })
                     assert.strictEqual(rep.reject, true, `${token} ${func}`)
-                    assert.deepStrictEqual(rep.output, { err: 'invalid filterFuncs result: must be an array', name: 'Error' }, `${token} ${func}`)
+                    assert.deepStrictEqual(rep.output, { err: 'can not filter functions' }, `${token} ${func}`)
                     assert.ok(!JSON.stringify(rep).includes('SENTINEL-FILTER-RESULT'))
                 }
             }
             for (let token of ['f-rej', 'f-throw']) {
                 let rep = await callRaw(s, ch, { token, func: 'add', input: { p1: 1, p2: 2 } })
                 assert.strictEqual(rep.reject, true)
-                assert.strictEqual(rep.output.err, `FILTER-${token === 'f-rej' ? 'REJ' : 'THROW'} password=***`)
-                assert.ok(!JSON.stringify(rep).includes('hunter2pw'), 'credential must be masked')
+                assert.deepStrictEqual(rep.output, { err: 'can not filter functions' })
+                assert.ok(!/FILTER-|hunter2pw/.test(JSON.stringify(rep)), 'error text must not be replied')
             }
 
             //回傳之名稱只保留opt.funcs內者
             assert.deepStrictEqual((await callRaw(s, ch, { token: 'f-extra', func: 'getFuncs' })).output.funcs, ['add'])
-            assert.deepStrictEqual((await callRaw(s, ch, { token: 'f-extra', func: 'nonexist' })).output, { err: 'can not find function' })
+            let rn = await callRaw(s, ch, { token: 'f-extra', func: 'nonexist' })
+            assert.deepStrictEqual(rn.output, { err: 'can not find function' })
+            assert.strictEqual(rn.reject, true)
             s.end()
         }
         finally {
@@ -371,6 +375,7 @@ describe('api-optcheck: opt.funcs與filterFuncs之處理(函數清單與函數�
             for (let func of [['add'], ['add', 'x'], { toString: 'add' }, { a: 1 }, 5, true, null, '', ' add', 'add ', 'ADD', 'add\u0000']) {
                 let rep = await callRaw(s, ch, { token: 'ok', func, input: { p1: 1, p2: 2 } })
                 assert.deepStrictEqual(rep.output, { err: 'can not find function' }, JSON.stringify(func))
+                assert.strictEqual(rep.reject, true, JSON.stringify(func))
             }
             assert.strictEqual(called, 0, 'function must not be executed')
             assert.strictEqual((await callRaw(s, ch, { token: 'ok', func: 'add', input: { p1: 1, p2: 2 } })).output, 3)
@@ -480,26 +485,28 @@ describe('api-optcheck: 回覆訊息為固定詞彙, 使用者函數之錯誤經
         await r.srv.close()
     })
 
-    it('驗證不通過: 回覆為{ err: "can not authenticate token" }(不含token)', async function() {
+    it('驗證不通過: 回覆為{ err: "can not authenticate token" }並帶reject旗標, 整則回覆不含token與函數名稱', async function() {
         //spec: 固定詞彙, 不含使用者端傳入之token
         let { s, ch } = await openChannel(r)
         let rep = await callRaw(s, ch, { token: 'tok-SECRET-123', func: 'ok' })
         assert.deepStrictEqual(rep.output, { err: 'can not authenticate token' })
 
-        //(回覆之其餘欄位沿用請求之_id, token, func, 線上格式不變; 錯誤訊息本身不含token)
-        assert.ok(!JSON.stringify(rep.output).includes('tok-SECRET-123'))
-        assert.ok(!rep.reject)
+        //回覆只含_id、output與reject, 不含請求之其他欄位
+        assert.deepStrictEqual(Object.keys(rep).sort(), ['_id', 'output', 'reject'])
+        assert.ok(!JSON.stringify(rep).includes('tok-SECRET-123'))
+        assert.strictEqual(rep.reject, true)
         s.end()
     })
 
-    it('找不到函數與非函數之值: 皆為{ err: "can not find function" }(不含函數名稱, 不含<name> is not a function)', async function() {
+    it('找不到函數與非函數之值: 皆為{ err: "can not find function" }並帶reject旗標(整則回覆不含函數名稱, 不含<name> is not a function)', async function() {
         //spec: 固定詞彙; '<name> is not a function'併入can not find function
         let { s, ch } = await openChannel(r)
         for (let func of ['nope-SECRET-456', 'bad']) {
             let rep = await callRaw(s, ch, { token: 'ok', func })
             assert.deepStrictEqual(rep.output, { err: 'can not find function' }, func)
-            assert.ok(!JSON.stringify(rep.output).includes('SECRET-456'))
-            assert.ok(!JSON.stringify(rep.output).includes('not a function'))
+            assert.strictEqual(rep.reject, true, func)
+            assert.ok(!JSON.stringify(rep).includes('SECRET-456'))
+            assert.ok(!JSON.stringify(rep).includes('not a function'))
         }
         assert.ok(!(await getFuncsOf(r)).includes('bad'))
         s.end()
@@ -578,12 +585,12 @@ describe('api-optcheck: 回覆訊息為固定詞彙, 使用者函數之錯誤經
         s.end()
     })
 
-    it('請求未帶func欄位: 視為空名稱, 回覆{ err: "can not find function" }(伺服器即使有名為x等之函數亦不被呼叫)', async function() {
+    it('請求未帶func欄位: 視為空名稱, 回覆{ err: "can not find function" }並帶reject旗標(伺服器即使有名為x等之函數亦不被呼叫)', async function() {
         //spec: 函數名稱須為非空字串且同時為opt.funcs之自有函數與該token可用者; 未帶func者以空名稱處理
         let { s, ch } = await openChannel(r)
         let rep = await callRaw(s, ch, { token: 'ok' })
         assert.deepStrictEqual(rep.output, { err: 'can not find function' })
-        assert.ok(!rep.reject)
+        assert.strictEqual(rep.reject, true)
 
         //對照: 帶func: 'x'則正常呼叫(證明x確為可用之函數, 上案非因x不存在而通過)
         assert.strictEqual((await callRaw(s, ch, { token: 'ok', func: 'x' })).output, 'x-called')
@@ -604,7 +611,7 @@ describe('api-optcheck: 回覆訊息為固定詞彙, 使用者函數之錯誤經
             return v.type === 'publish' && v.payload.includes('"_id":"u1"') && v.payload.includes('"output"')
         })
         assert.ok(rep !== null, 'request with invalid utf-8 must still be processed')
-        assert.deepStrictEqual(JSON.parse(rep.payload).output, { err: 'can not find function' })
+        assert.deepStrictEqual(JSON.parse(rep.payload), { _id: 'u1', output: { err: 'can not find function' }, reject: true })
 
         s.send(encPublish(ch, '{"__proto__":{"output":1},"token":"ok","_id":"h1","func":"ok"}'))
         let rep2 = await s.waitFor(function(v) {
@@ -692,23 +699,23 @@ describe('api-optcheck: 使用者端(WComorMqttClient)', function() {
     })
 
     it('opt各鍵給了而無效: 僅debug為true時警告交funLog(固定詞彙, 不含傳入之值), 其餘取預設; 未開debug則不警告', async function() {
-        //spec: opt.debug須恰為true才輸出警告; opt.funLog收(msg, { fn, reason, key }); 警告為固定詞彙, 不含傳入之值(K9); token給了而無效不屬本案(reject, 見api-token)
+        //spec: opt.debug須恰為true才輸出警告; opt.funLog收(msg, { fn, reason, key }); 警告為固定詞彙, 不含傳入之值(K9); token與url給了而無效不屬本案(reject, 見api-token與api-client)
         let tag = 'w-comor-mqtt WComorMqttClient'
         let expects = [
-            ['url', `[${tag}] invalid opt.url: must be a non-empty string, using default mqtt://localhost:8080`],
             ['open', `[${tag}] invalid opt.open: must be a function, using default none`],
             ['close', `[${tag}] invalid opt.close: must be a function, using default none`],
             ['error', `[${tag}] invalid opt.error: must be a function, using default none`],
             ['reconn', `[${tag}] invalid opt.reconn: must be a function, using default none`],
         ]
         for (let debug of [true, false, undefined]) {
+            resetWarned()
             let logs = []
             let pm = new WComorMqttClient({
                 debug,
                 funLog: function(msg, info) {
                     logs.push({ msg, info })
                 },
-                url: 17, //非字串
+                url: url(),
                 open: 'SECRET-OPEN',
                 close: 'SECRET-CLOSE',
                 error: 'SECRET-ERROR',

@@ -1,6 +1,6 @@
 import assert from 'assert'
-import { mock } from 'node:test'
 import { startServer, startServerFree, startClient, closeClients, createEventLog, makeFuncs, waitUntil, withTimeout } from './tools/helper.mjs'
+import { startServerLogged, flush as flushN } from './tools/kit.mjs'
 
 
 //本檔之port皆於各案例執行時由作業系統配發(getFreePorts), 不寫死; 停機後再啟動之案例於案內重用同一組port
@@ -80,7 +80,7 @@ describe('api-disconnect: 斷線時之呼叫', function() {
         await s2.srv.close()
     })
 
-    it('等待回覆中伺服器停機: 該呼叫以W_COMOR_DISCONNECTED reject; 伺服器端函數之後才完成亦不產生未處理之錯誤', async function() {
+    it('等待回覆中伺服器停機: 該呼叫以W_COMOR_DISCONNECTED reject; 伺服器端函數之後才完成亦不產生未處理之錯誤與發佈失敗之紀錄', async function() {
         let gate = null
         let entered = createEventLog()
         let funcs = makeFuncs()
@@ -90,7 +90,7 @@ describe('api-disconnect: 斷線時之呼叫', function() {
                 gate = resolve
             })
         }
-        let s = await startServerFree({ funcs })
+        let s = await startServerLogged({ funcs })
         let c = startClient(`mqtt://localhost:${s.port}`, 'tok-disc-2')
         let wo = await withTimeout(c.pm, 15000, 'client funcs')
 
@@ -108,20 +108,12 @@ describe('api-disconnect: 斷線時之呼叫', function() {
         assert.ok(err instanceof Error, `應已reject, 實為${err}`)
         assert.strictEqual(err.code, 'W_COMOR_DISCONNECTED')
 
-        //伺服器已關閉, 其函數之後才完成: 回覆無對象, 不得造成未捕捉例外或未處理之rejection, 亦不輸出publish錯誤
-        let spyLog = mock.method(console, 'log')
-        try {
-            gate('late')
-            await flush()
-            await flush()
-            let published = spyLog.mock.calls.filter(function(c) {
-                return c.arguments[0] === 'publish: error:'
-            })
-            assert.strictEqual(published.length, 0)
-        }
-        finally {
-            spyLog.mock.restore()
-        }
+        //伺服器已關閉, 其函數之後才完成: 回覆無對象, 不得造成未捕捉例外或未處理之rejection, 亦不經funLog回報發佈失敗
+        gate('late')
+        await flushN(10)
+        assert.deepStrictEqual(s.logs.filter(function(v) {
+            return v.reason === 'publish'
+        }), [])
         assert.deepStrictEqual(crashes, [])
 
         await closeClients()

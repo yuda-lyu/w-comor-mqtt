@@ -139,6 +139,57 @@ describe('api-clientclose: 關閉使用者端', function() {
         await s.srv.close()
     })
 
+    it('序列化途中關閉: 輸入之toJSON或存取器於序列化時呼叫close者, 該次呼叫以W_COMOR_CLOSED reject而不懸置, 函數不執行', async function() {
+        let called = []
+        let s = await startServerFree({
+            funcs: {
+                echo: function(input) {
+                    called.push(input)
+                    return input
+                },
+            },
+        })
+        for (let url of [`mqtt://localhost:${s.port}`, `ws://localhost:${s.portWeb}`]) {
+            for (let [name, mk] of [
+                ['toJSON', (close) => ({
+                    toJSON: function() {
+                        close()
+                        return 1
+                    },
+                })],
+                ['存取器', (close) => ({
+                    get a() {
+                        close()
+                        return 1
+                    },
+                })],
+
+                //其後無法序列化者亦以關閉為準
+                ['toJSON關閉後拋錯', (close) => ({
+                    toJSON: function() {
+                        close()
+                        throw new Error('INPUT-SENTINEL')
+                    },
+                })],
+            ]) {
+                let c = startClient(url, 'tok-close-6')
+                let wo = await withTimeout(c.pm, 15000, 'client funcs')
+
+                //對照: 關閉前之呼叫照常送達
+                assert.strictEqual(await withTimeout(wo.echo(name), 10000, 'echo before close'), name)
+
+                let pmClose = null
+                let r = await withTimeout(wo.echo(mk(function() {
+                    pmClose = c.pm.close()
+                })).then((v) => ({ resolved: v }), (err) => ({ code: err.code, message: err.message })), 10000, name)
+                assert.deepStrictEqual(r, { code: 'W_COMOR_CLOSED', message: 'client is closed, can not call: echo' }, name)
+                await withTimeout(pmClose, 10000, 'close')
+            }
+        }
+        await s.srv.close()
+        assert.deepStrictEqual(called, ['toJSON', '存取器', 'toJSON關閉後拋錯', 'toJSON', '存取器', 'toJSON關閉後拋錯'])
+    })
+
     it('close取消斷線重連計時器: 伺服器停機使用者端離線後close, 即使時間經過亦不再觸發reconn與連線', async function() {
         //以node:test之mock.timers取代setTimeout(只影響被測物之計時器; 本檔之防懸置計時器為載入時取得之真實計時器), 以tick推進虛擬時間, 不實際等待
         await withMockTimers(async function(spy) {

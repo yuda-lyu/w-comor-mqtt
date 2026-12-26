@@ -7,6 +7,7 @@ import { startServerFree, createEventLog, withTimeout } from './tools/helper.mjs
 //spec(src/WComorMqttClient.mjs jsdoc; sgud/rule/rulebook.md R17):
 //  opt.token未給(undefined、null)取預設'*', 合法之非空字串原樣使用; 給了而無效以固定訊息reject建構之Promise, 不建立連線、不起計時器、不讀其餘之鍵
 //  opt給了而非一般物件以'invalid opt: must be a readable object' reject; opt為undefined、null各鍵取預設
+//  opt.url內之使用者名稱與密碼一律不用, 連線與每則請求之驗證皆只收到opt.token
 //  UTF-8編碼逾65535位元組之token超過MQTT之欄位上限: opt.error回報一次, 不重連, Promise不落定
 
 
@@ -96,10 +97,25 @@ describe('api-token: 使用者端opt.token之檢查與長度界線', function() 
         }
     })
 
-    it('合法之非空字串(中文、空白、表情符號、"0"、"null"等): 原樣使用', async function() {
-        for (let token of ['使用者-甲', ' a b ', '😀-token', '0', 'null', 't'.repeat(1000)]) {
+    it('合法之非空字串(中文、空白、表情符號、"0"、"null"、含NUL字元者等): 原樣使用', async function() {
+        for (let token of ['使用者-甲', ' a b ', '😀-token', '0', 'null', 'a\u0000b', 't'.repeat(1000)]) {
             let got = await resolveAdd({ url: url(), token })
             assert.ok(got.length > 0 && got.every((t) => t === token), `${token.slice(0, 20)} -> ${JSON.stringify(got).slice(0, 60)}`)
+        }
+    })
+
+    it('opt.url含使用者名稱與密碼者(兩個port): 一律不用, 連線與每則請求之驗證皆只收到opt.token', async function() {
+        for (let auth of ['u1:p1@', 'u1@', ':p1@', 'token-of-admin:x@']) {
+            for (let base of [`mqtt://${auth}localhost:${r.port}`, `ws://${auth}localhost:${r.portWeb}`]) {
+                for (let [given, expect] of [['tok', 'tok'], [undefined, '*']]) {
+                    let n = connects.length
+                    let got = await resolveAdd({ url: base, token: given })
+                    let hint = `${base} ${given} -> ${JSON.stringify(got)}`
+                    assert.ok(got.length >= 3 && got.every((t) => t === expect), hint) //連線、取得清單、呼叫各一次
+                    assert.strictEqual(connects[n].username, expect, hint)
+                    assert.strictEqual(connects[n].self.options.password, undefined, hint)
+                }
+            }
         }
     })
 

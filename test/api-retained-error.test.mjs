@@ -10,7 +10,7 @@ import { startServerFree, getFreePorts, withTimeout } from './tools/helper.mjs'
 //  訂閱時aedes讀取保留訊息失敗不使行程結束, 以opt.funLog回報(reason為'broker'), 訊息只含固定詞彙與錯誤之安全摘要; 正常紀錄照常讀出
 //可能使行程結束之案(修前即uncaughtException)在子行程(test/tools/retainedChild.mjs, 不掛uncaughtException處理器)內跑
 const CHILD = path.join(path.dirname(fileURLToPath(import.meta.url)), 'tools', 'retainedChild.mjs')
-const REPORT = '[w-comor-mqtt WComorMqttServer] retained stream failed (Error)' //固定詞彙加錯誤之安全摘要(類別)
+const REPORT = '[w-comor-mqtt WComorMqttServer] retained stream failed' //固定詞彙, 錯誤之安全摘要(類別)在第2引數
 
 
 //runChild, 執行子行程情境, 回傳{ code, obs, stdout, stderr }, obs為RESULT行之內容(無該行則null)
@@ -37,14 +37,15 @@ async function runChild(scene) {
 }
 
 
-//assertReported, 子行程未結束於未捕捉之錯誤, 且恰回報一次, 回報不含原生錯誤訊息
+//assertReported, 子行程未結束於未捕捉之錯誤, 且恰回報一次, 第1、2引數不含原生錯誤訊息
 function assertReported(r, raw) {
     assert.strictEqual(r.code, 0, `child exit ${r.code}: ${r.stderr.slice(0, 2000)}`)
     assert.ok(r.obs, `child沒有RESULT行: ${r.stderr.slice(0, 2000)}`)
     assert.strictEqual(r.obs.logs.length, 1, JSON.stringify(r.obs.logs))
     assert.strictEqual(r.obs.logs[0].reason, 'broker')
     assert.strictEqual(r.obs.logs[0].msg, REPORT)
-    assert.ok(!r.obs.logs[0].msg.includes(raw), r.obs.logs[0].msg)
+    assert.deepStrictEqual(r.obs.logs[0].info, { fn: 'w-comor-mqtt WComorMqttServer', reason: 'broker', errType: 'Error' }) //第1、2引數不含錯誤訊息
+    assert.ok(r.obs.logs[0].err.message.includes(raw), JSON.stringify(r.obs.logs[0].err)) //第3引數為遮蔽憑證後之錯誤, 供使用端追查
     assert.ok(!r.stderr.includes(raw), r.stderr.slice(0, 2000))
 }
 

@@ -43,7 +43,7 @@ let cases = [
         }
     }, { err: '[Function]' }],
     ['非錯誤物件之message為函數', () => ({ message: () => 'SRC-TEXT' }), { err: '[Function]' }],
-    ['非錯誤物件之cause為函數', () => ({ cause: () => 'SRC-TEXT' }), { err: '[Function]' }],
+    ['非錯誤物件之cause為函數', () => ({ cause: () => 'SRC-TEXT' }), { err: '{}' }],
 
     //含憑證之訊息: 已遮, 不變
     ['錯誤訊息含連線字串', () => new Error('connect mongodb://user:pa55word@db.local/x'), { err: 'connect mongodb://***@db.local/x', name: 'Error' }],
@@ -89,8 +89,8 @@ let cases = [
     ['物件message空字串', () => ({ message: '', code: 'E1' }), { err: 'unknown error' }],
     ['物件message非字串', () => ({ message: 123 }), { err: '123' }],
     ['物件message為null', () => ({ message: null }), { err: 'null' }],
-    ['物件帶cause無message', () => ({ a: 1, cause: 'why' }), { err: 'why' }],
-    ['物件帶錯誤cause無message', () => ({ a: 1, cause: new Error('inner') }), { err: 'inner' }],
+    ['物件帶cause無message', () => ({ a: 1, cause: 'why' }), { err: '{"a":1}' }],
+    ['物件帶錯誤cause無message', () => ({ a: 1, cause: new Error('inner') }), { err: '{"a":1}' }],
     ['循環物件', () => {
         let o = { a: 1 }
         o.self = o

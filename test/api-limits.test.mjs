@@ -441,7 +441,7 @@ for (let transport of ['tcp', 'ws']) {
 }
 
 
-describe('api-limits: 大型訊息與本套件使用端(不設封包大小上限)', function() {
+describe('api-limits: 大型訊息與本套件使用端(預設之封包大小上限內)', function() {
 
     let srv = null
     let ports = null
@@ -459,7 +459,7 @@ describe('api-limits: 大型訊息與本套件使用端(不設封包大小上限
     })
 
     it('maxSubscriptions=1時本套件之使用端可呼叫函數, 2MB輸入可往返(TCP與WebSocket)', async function() {
-        //spec: 輸入為單一物件且不限大小; 每個使用端連線訂閱一個通道
+        //spec: 單一封包至多opt.maxMessageBytes(預設104857600)位元組, 其內者照收; 每個使用端連線訂閱一個通道
         let big = 'x'.repeat(2 * 1024 * 1024)
         for (let url of [`mqtt://127.0.0.1:${ports.port}`, `ws://127.0.0.1:${ports.portWeb}`]) {
             let c = startClient(url, 'tok')

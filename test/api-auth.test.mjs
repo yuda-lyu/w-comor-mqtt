@@ -139,25 +139,25 @@ describe('api-auth: 依token過濾函數, 各token互不影響', function() {
                 c.on('message', function(t, m) {
                     let d = JSON.parse(m.toString('utf8'))
                     if (d.output !== undefined) {
-                        resolve(d.output)
+                        resolve(d)
                     }
                 })
             })
             await c.publishAsync(topic, JSON.stringify({ token, _id: 'id-1', func, input: { p1: 1, p2: 2 } }), { qos: 1 })
-            let output = await withTimeout(pm, 10000, `raw ${token} ${func}`)
+            let rep = await withTimeout(pm, 10000, `raw ${token} ${func}`)
             await c.endAsync()
-            return output
+            return rep
         }
 
         //guest呼叫被過濾之函數(此前無任何getFuncs)
-        //(回覆為固定詞彙, 不含請求之函數名稱)
-        assert.deepStrictEqual(await rawCall('guest', 'addHide'), { err: 'can not find function' })
-        assert.deepStrictEqual(await rawCall('guest', 'group.mul'), { err: 'can not find function' })
-        assert.strictEqual(await rawCall('guest', 'add'), 3)
+        //(回覆為固定詞彙並帶reject旗標, 不含請求之函數名稱)
+        assert.deepStrictEqual(await rawCall('guest', 'addHide'), { _id: 'id-1', output: { err: 'can not find function' }, reject: true })
+        assert.deepStrictEqual(await rawCall('guest', 'group.mul'), { _id: 'id-1', output: { err: 'can not find function' }, reject: true })
+        assert.strictEqual((await rawCall('guest', 'add')).output, 3)
 
         //guest經getFuncs被過濾後, admin之呼叫不受影響
-        assert.strictEqual(await rawCall('admin', 'addHide'), 3)
-        assert.strictEqual(await rawCall('admin', 'group.mul'), 2)
+        assert.strictEqual((await rawCall('admin', 'addHide')).output, 3)
+        assert.strictEqual((await rawCall('admin', 'group.mul')).output, 2)
 
         await closeClients()
         await s.srv.close()

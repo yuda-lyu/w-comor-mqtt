@@ -66,13 +66,12 @@ describe('unit-consolesites: 原始碼之console站點守門', function() {
             })
         }
 
-        it('WComorMqttServer.mjs: 共3處(回報之console.warn一處, 啟動成功之console.log兩處), 無其他', function() {
-            //spec: 原console.log('execFunction catch', err)與console.log('publish: error:', err)不再存在, 錯誤改交funLog
+        it('WComorMqttServer.mjs: 共2處(啟動成功之console.log兩處), 無其他', function() {
+            //spec: 提示與執行期失敗一律經getDiag交funLog(未給者由其以console.warn輸出), 本檔不直接輸出錯誤
             let texts = sitesOf('WComorMqttServer.mjs')
             assert.deepStrictEqual(texts, [
-                'console.warn(msg)',
-                'console.log(`Server running for node at: mqtt://localhost:' + D + 'port}`)',
-                'console.log(`Server running for browser at: mqtt://localhost:' + D + 'portWeb}`)',
+                'console.log(`Server running for node at: mqtt://' + D + 'show}:' + D + 'portNode}`)',
+                'console.log(`Server running for browser at: mqtt://' + D + 'show}:' + D + 'portBrowser}`)',
             ])
         })
 
