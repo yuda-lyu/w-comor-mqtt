@@ -311,6 +311,8 @@ await srv.close()
 - 輸入與函數之結果以JSON傳輸:`undefined`(含未給輸入者)以`null`傳輸;函數、類別、`Symbol`與`toJSON`回傳`undefined`者無法傳輸,`BigInt`與循環參照亦同.輸入無法傳輸者不送出,該次呼叫以`W_COMOR_INVALID_INPUT`失敗;結果無法傳輸者以`W_COMOR_REMOTE_ERROR`失敗,訊息為`can not serialize output`
 - 自寫伺服端者:回覆須帶與請求相同之`_id`,正常完成者帶`output`,沒有完成者另帶`reject: true`,兩者皆無者該次呼叫以`invalid reply`失敗;對函數名稱`getFuncs`之回覆,其`output`須為`{ sys: 'sys', funcs: 名稱陣列 }`,其他形狀視為取得名單失敗
 - `opt.debug: true`時,給了而無效因而改用預設之選項各警告一次;`debug`、`funLog`、`logDetail`三者本身無效者除外
+- 使用端之連線被拒絕而不再重連(伺服端不接受該連線,如驗證不通過;或`opt.token`逾65535位元組)且尚未取得函數名單者,建構之Promise以`err.code`為`W_COMOR_DISCONNECTED`失敗,故須接住reject;要再連線者請另行建立.其餘之中斷每5秒重連一次,Promise待取得名單才完成
+- 取得函數名單失敗(連上後驗證不通過、`opt.filterFuncs`失敗、回覆不是名單)而連線仍在者,建構之Promise不落定;失敗之原因只經`opt.error`通知.沒有可用之`opt.error`(未給或非函數)者,於`opt.debug: true`時警告一次(每個行程一次,不含原因);未給`opt.error`又未開`opt.debug`者看不出原因.連線失敗之原因同樣只經`opt.error`通知:尚未取得函數名單者依前述警告,已取得者之重連失敗不警告
 - 部署:本套件不限制單一來源之連線數,請於伺服端之前(反向代理、防火牆)限制
 
 ## 已知限制
@@ -318,6 +320,18 @@ await srv.close()
 - 伺服端函數之頂層名稱不可用`then`:使用端略過該名稱而無法呼叫(操作物件由Promise交出,含名為`then`之函數者會被當成Promise);`then.x`與`a.then`可用
 - 函數名稱以路徑解讀(同`lodash`之`toPath`):`a.b`與`a["b"]`指同一處,使用端只提供其一;各層皆為一般物件,`a.0`之`a`亦不是陣列
 - 一個函數名稱可為另一名稱之前段(如`user`與`user.group`),使用端兩者皆可呼叫,與`opt.funcs`內之次序無關.下列名稱略過而無法呼叫,其餘照常可用:下層名稱與函數本身之屬性同名者(如有`user`時之`user.name`、`user.length`),以及任一段為`constructor`、`prototype`或`__proto__`者
+
+## Upgrade notes: a refused connection rejects (after 1.1.78)
+
+### Breaking changes
+
+| Item | Before | Now | What to do |
+| --- | --- | --- | --- |
+| The Promise returned by `new WComorMqttClient(opt)`, when the connection is refused before the function list was received: the server does not accept it (for example the token is refused by `opt.authenticate`), or `opt.token` is longer than 65535 bytes. The client does not reconnect in these cases | `opt.error` was called once, and the Promise stayed pending forever | `opt.error` is called once as before, and the Promise rejects with an `Error` whose `code` is `W_COMOR_DISCONNECTED`. The message is a fixed text without the url and the token. Nothing changes when the function list was already received, after `client.close()`, or for any other disconnect: the client reconnects every 5 seconds and the Promise stays pending until the list is received | Handle the rejection (`await` in `try/catch`, or `.catch`): an unhandled one ends a Node.js process by default. To connect again, create a new client |
+
+### New
+
+* A warning when the function list can not be obtained, also because the connection fails or is refused before the list was received, and there is no usable `opt.error` (client): with `opt.debug: true` one fixed line is printed (`opt.funLog` or `console.warn`), once for each process. It does not contain the reason; give `opt.error` to get it. Without `opt.error` and without `opt.debug` nothing shows the reason, as before.
 
 ## Upgrade notes: access checks, limits and fixed replies (after 1.1.77)
 
@@ -395,7 +409,7 @@ await srv.close()
 | An `Error` whose `message` or `name` is not a string | `message` and `name` were turned into text; `''` when both were empty; `unknown error` when turning them into text threw | A non-string `message` is replaced by the name; a non-string or empty `name` is left out (no `err.remoteName`); `'unknown error'` when neither gives text | Use strings for `message` and `name` |
 | `opt.token` given but invalid (client): an empty string, a number, a boolean, an object, a function, a string with a lone surrogate, or a getter that throws | A value that was not a non-empty string took the default `'*'`, so the client connected as another identity | The Promise returned by the constructor rejects with `Error('invalid opt.token: must be a non-empty well-formed string')` (fixed text, the value is not echoed); nothing is connected and no timer is started. `undefined` and `null` still mean `'*'` | Pass a non-empty string or leave it out, and handle the rejection with `.catch` |
 | `opt` given to the client is not a plain object (an array, a number, a string, a `Map`, a class instance) | All defaults | The Promise rejects with `Error('invalid opt: must be a readable object')`. `undefined` and `null` still mean not given | Pass a plain object |
-| `opt.token` longer than 65535 bytes in UTF-8 (client, over the MQTT limit) | The client kept retrying at a fixed interval and never settled | `opt.error` is called once with `Connect refused: username must not exceed 65535 bytes`, nothing is retried, and the Promise stays pending | Use a shorter token |
+| `opt.token` longer than 65535 bytes in UTF-8 (client, over the MQTT limit) | The client kept retrying at a fixed interval and never settled | `opt.error` is called once with `Connect refused: username must not exceed 65535 bytes`, nothing is retried, and the Promise rejects with `W_COMOR_DISCONNECTED` (up to 1.1.78 it stayed pending) | Use a shorter token |
 
 Unchanged: errors with a string `message` and `name` and a finite number or non-empty string `code` (also errors from another realm such as `vm`), strings, plain objects without `message` and `cause`, finite numbers, booleans, `BigInt`, symbols, `undefined`, `null` and `Buffer`.
 
@@ -434,7 +448,7 @@ await srv.close() //disconnect all clients and release both ports, safe to call 
 * **`close()` is new**: before, there was no way to stop the server. After `close()` the same ports can be used by a new `WComorMqttServer`; connected clients reconnect by themselves.
 * **`onClientChange` now also fires when a client disconnects**: the previous version listened to a misspelled event name (`clientDisconnected`, the real one is `clientDisconnect`), so it was only called when a client connected and `clients` never shrank.
 * **Slow clients are dropped**: `aedes` 1.x sets `drainTimeout` to 60000 ms by default (0 before), so a client whose socket stays blocked for 60 seconds is disconnected, then reconnects automatically.
-* **`mqtt` 5.16**: `w-comor-mqtt-client` never read the CONNACK back into its options, so the `mqtt` 5.16 changes (CONNACK no longer rewrites the caller's options, a refused CONNACK always closes the socket) need no change in your code. A client whose token is refused by `authenticate` receives `opt.error` with `Connection refused: Not authorized` (code 5) and stays unresolved. In a browser, load `mqtt` 5.x (the example above uses 5.18.0) instead of 3.x.
+* **`mqtt` 5.16**: `w-comor-mqtt-client` never read the CONNACK back into its options, so the `mqtt` 5.16 changes (CONNACK no longer rewrites the caller's options, a refused CONNACK always closes the socket) need no change in your code. A client whose token is refused by `authenticate` receives `opt.error` with `Connection refused: Not authorized` (code 5), and its Promise rejects with `W_COMOR_DISCONNECTED` (up to 1.1.78 it stayed pending). In a browser, load `mqtt` 5.x (the example above uses 5.18.0) instead of 3.x.
 
 ### Behavior changes of `w-comor-mqtt-server` and `w-comor-mqtt-client` calls
 
@@ -469,7 +483,7 @@ await client.close() //stop reconnecting, end the connection, reject waiting cal
 * `close()` is safe to call more than once (it returns the same Promise), clears the reconnect timer, ends every connection, and rejects the calls that are waiting for a reply with `err.code === 'W_COMOR_CLOSED'`. Calls made after it reject with the same code.
 * After `close()` the `open`, `close`, `error` and `reconn` callbacks are not called again, so closing on purpose does not trigger `opt.close`.
 * Without `close()`, the client reconnects every 5 seconds after a disconnect until the process ends (unchanged).
-* If the client has not connected yet (for example the token was refused), the Promise stays pending after `close()`; it is not rejected.
+* If `close()` is called before the function list was received, the Promise stays pending; it is not rejected. A Promise that has already rejected (for example the token was refused, versions after 1.1.78) does not change.
 
 ## Breaking changes
 

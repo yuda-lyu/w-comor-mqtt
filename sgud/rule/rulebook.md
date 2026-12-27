@@ -65,13 +65,13 @@
 
 ### R06 驗證
 
-- 規則:`opt.authenticate(token)` 之結果恰為 `true` 才通過(判定、時限與逾時之處置見 R27);不通過時 CONNACK 回 5(逾時者不回 CONNACK 而中斷連線),使用者端 `opt.error` 收到 `Connection refused: Not authorized`(code 5),不 `open`、不取得映射;server 不登錄該使用者端.mqtt 5.16 起:CONNACK 被拒一律關 socket 且不自行重連(`reconnectOnConnackError` 未設),不改寫呼叫端 options(2026-12-22 對 5.18.0 之 `build/lib/handlers/connack.js`、`connect/index.js` 重驗成立).CONNACK 與每則請求同一判斷.
+- 規則:`opt.authenticate(token)` 之結果恰為 `true` 才通過(判定、時限與逾時之處置見 R27);不通過時 CONNACK 回 5(逾時者不回 CONNACK 而中斷連線),使用者端 `opt.error` 收到 `Connection refused: Not authorized`(code 5),不 `open`、不取得映射,其後不再重連,建構之 Promise 依 R36 失敗;server 不登錄該使用者端.mqtt 5.16 起:CONNACK 被拒一律關 socket 且不自行重連(`reconnectOnConnackError` 未設),不改寫呼叫端 options(2026-12-22 對 5.18.0 之 `build/lib/handlers/connack.js`、`connect/index.js` 重驗成立).CONNACK 與每則請求同一判斷.
 - 判準:已套.
 - 測試:`api-auth`、`api-access`.
 
 ### R07 使用者端斷線重連
 
-- 規則:連線斷開 → 回調 `close` → 5 秒後回調 `reconn` 並建立新連線 → 成功後回調 `open`,並重新綁定同一映射物件之函數(函數參照更新);重連失敗則續行同循環.離線後只由本套件之 5 秒計時器重連,mqtt 自身者須清除:mqtt 於發出 `offline` 之後才設自己之重連計時器(1 秒),故 `offline` 處理內只做 `failPendings`(延後者會先由下一個 `close` 處理以另一訊息落定),其餘(`client.end()`、`closed` 之判斷、`opt.close`、`reconn()`)延後一個微任務(`onOffline`),且須先於 `failPendings` 排入,使 `opt.close` 先於等待回覆之呼叫失敗;同一次斷線之 `opt.close` 與 `opt.error` 先後不保證(對端回非 MQTT 之內容、CONNACK 逾時者為 `opt.error` 先),JSDoc 與 README 須載明;不可改以 `reconnectPeriod: 0` 建立連線(此時 mqtt 不發 `offline`,重連不啟動).升 mqtt 時須重核其 `build/lib/client.js` 之 `_setupReconnect` 次序.使用者端不得讀 CONNACK 後寫回 options(mqtt 5.16 起之行為,5.18.0 重驗成立);逾長之 `token` 不重連,見 R17(7);盤點:Grep `serverProperties|keepalive|connack` 於 `src/WComorMqttClient.mjs`,僅有一處被註解之 `keepalive`;Grep `onOffline` 之程式碼區 2 處(延後呼叫、定義);Grep `client\.on\('offline'` 1 處,其本體只含 `failPendings` 與延後呼叫.
+- 規則:連線斷開 → 回調 `close` → 5 秒後回調 `reconn` 並建立新連線 → 成功後回調 `open`,並重新綁定同一映射物件之函數(函數參照更新);重連失敗則續行同循環.離線後只由本套件之 5 秒計時器重連,mqtt 自身者須清除:mqtt 於發出 `offline` 之後才設自己之重連計時器(1 秒),故 `offline` 處理內只做 `failPendings`(延後者會先由下一個 `close` 處理以另一訊息落定),其餘(`client.end()`、`closed` 之判斷、`opt.close`、`reconn()`)延後一個微任務(`onOffline`),且須先於 `failPendings` 排入,使 `opt.close` 先於等待回覆之呼叫失敗;同一次斷線之 `opt.close` 與 `opt.error` 先後不保證(對端回非 MQTT 之內容、CONNACK 逾時者為 `opt.error` 先),JSDoc 與 README 須載明;不可改以 `reconnectPeriod: 0` 建立連線(此時 mqtt 不發 `offline`,重連不啟動).升 mqtt 時須重核其 `build/lib/client.js` 之 `_setupReconnect` 次序.使用者端不得讀 CONNACK 後寫回 options(mqtt 5.16 起之行為,5.18.0 重驗成立);逾長之 `token` 不重連,見 R17(7);盤點:Grep `serverProperties|keepalive|connack` 於 `src/WComorMqttClient.mjs`,僅有一處被註解之 `keepalive`;Grep `onOffline` 之程式碼區 2 處(延後呼叫、定義);Grep `client\.on\('offline'` 1 處,其本體只含設定 `offlined`(R36)、延後呼叫與 `failPendings`.
 - 判準:已套.
 - 測試:`api-restart` A(立即重啟)、B(停機跨過一次失敗之重連);`api-heal`(離線後只重連一次、`opt.close` 內關閉者不再連線、驗證先逾時其後通過者恢復).
 
@@ -129,7 +129,7 @@
 
 ### R17 使用者端之選項讀取與錯誤
 
-- 規則:(1)`opt` 以 `getOptReader` 讀取,每個鍵只讀一次,不寫回呼叫端之 `opt`;(2)輸入以 `packField` 與請求之其他欄位組成字串(與伺服器端之結果同一函數,R11),無法傳輸者以 `W_COMOR_INVALID_INPUT` 與固定詞彙 `can not serialize input` reject,不送出;(3)送出失敗(發布回呼之錯誤、同步拋錯)分別以 `W_COMOR_DISCONNECTED`、`W_COMOR_INVALID_INPUT` 與 `can not send: <函數名稱>` reject,不含原生錯誤文字;(4)伺服器回傳之函數清單須為陣列才採用,非非空字串之元素略過;不是名單者由 `takeFuncs` 拋出帶 `W_COMOR_REMOTE_ERROR` 之錯誤,與該次呼叫本身 reject 者同由 `connect` 之 `.catch` 交 `opt.error`,每條連線恰一次(不得於 `takeFuncs` 內直接呼叫,否則成為兩次),連線不中斷、不自行重試、Promise 不落定;(5)函數清單只採用本連線 `getFuncs` 呼叫之回覆(經該次呼叫之 `_id` 配對,於其 `.then` 內 `takeFuncs`),一般呼叫之回傳值即使形狀同 `{ sys: 'sys', funcs: [...] }` 亦不改動函數物件;(6)`opt.token` 識別使用者(dspec 之安全相關鍵例外):先於其餘之鍵以 `rd.strict('token', '*', isEncodable, 'a non-empty well-formed string')` 讀取,未給(`undefined`、`null`)取 `'*'`;給了而無效(空字串、非字串、含孤立代理碼元、讀取拋錯;`opt` 給了而非一般物件亦同)以固定訊息(不含傳入之值)reject 建構所回傳之 Promise,不建立連線、不起計時器、不讀其餘之鍵,`close()` 仍可呼叫(故 `pm.close` 掛於任何提早返回之前);先於 `token` 讀取者只有診斷設定 `opt.debug`(為 `true` 時另讀 `opt.funLog`,並先就未宣告之鍵提示),連線類之回呼不呼叫;`opt.url` 決定 token 送往何處,於其後以同一方式讀取:`rd.strict('url', 'mqtt://localhost:8080', isestr, 'a non-empty string')`,其後再檢查網址之形式(R31(3)),給了而無效者同樣 reject,兩者皆無效時為 `token` 之訊息;送往伺服器端之身分只有 `opt.token`:網址內之使用者名稱與密碼一律不用,交給 `mqtt.connect` 之網址由 `readUrl` 重組而不含兩者(R31;留在網址內時 mqtt 以之取代 `username`,使連線與每則請求以不同身分受驗);等待名單期間斷線者只由 `opt.close` 通知(`.catch` 濾除 `W_COMOR_DISCONNECTED` 與 `W_COMOR_CLOSED`);其餘各鍵無效者取預設;(7)UTF-8 逾 65535 位元組之 `token` 超過 MQTT 欄位上限(mqtt 5.18.0 不寫出 CONNECT、下一 tick 發 `error`),該連線以 `reconnectPeriod: 0` 建立:`opt.error` 回報一次、不重連、建構之 Promise 不落定(與其他初始化失敗同,不另立通道);恰 65535 位元組照常連線.
+- 規則:(1)`opt` 以 `getOptReader` 讀取,每個鍵只讀一次,不寫回呼叫端之 `opt`;(2)輸入以 `packField` 與請求之其他欄位組成字串(與伺服器端之結果同一函數,R11),無法傳輸者以 `W_COMOR_INVALID_INPUT` 與固定詞彙 `can not serialize input` reject,不送出;(3)送出失敗(發布回呼之錯誤、同步拋錯)分別以 `W_COMOR_DISCONNECTED`、`W_COMOR_INVALID_INPUT` 與 `can not send: <函數名稱>` reject,不含原生錯誤文字;(4)伺服器回傳之函數清單須為陣列才採用,非非空字串之元素略過;不是名單者由 `takeFuncs` 拋出帶 `W_COMOR_REMOTE_ERROR` 之錯誤,與該次呼叫本身 reject 者同由 `connect` 之 `.catch` 經 `notifyNoFuncs`(R37)交 `opt.error`,每條連線恰一次(不得於 `takeFuncs` 內直接呼叫,否則成為兩次),連線不中斷、不自行重試、Promise 不落定;(5)函數清單只採用本連線 `getFuncs` 呼叫之回覆(經該次呼叫之 `_id` 配對,於其 `.then` 內 `takeFuncs`),一般呼叫之回傳值即使形狀同 `{ sys: 'sys', funcs: [...] }` 亦不改動函數物件;(6)`opt.token` 識別使用者(dspec 之安全相關鍵例外):先於其餘之鍵以 `rd.strict('token', '*', isEncodable, 'a non-empty well-formed string')` 讀取,未給(`undefined`、`null`)取 `'*'`;給了而無效(空字串、非字串、含孤立代理碼元、讀取拋錯;`opt` 給了而非一般物件亦同)以固定訊息(不含傳入之值)reject 建構所回傳之 Promise,不建立連線、不起計時器、不讀其餘之鍵,`close()` 仍可呼叫(故 `pm.close` 掛於任何提早返回之前);先於 `token` 讀取者只有診斷設定 `opt.debug`(為 `true` 時另讀 `opt.funLog`,並先就未宣告之鍵提示),連線類之回呼不呼叫;`opt.url` 決定 token 送往何處,於其後以同一方式讀取:`rd.strict('url', 'mqtt://localhost:8080', isestr, 'a non-empty string')`,其後再檢查網址之形式(R31(3)),給了而無效者同樣 reject,兩者皆無效時為 `token` 之訊息;送往伺服器端之身分只有 `opt.token`:網址內之使用者名稱與密碼一律不用,交給 `mqtt.connect` 之網址由 `readUrl` 重組而不含兩者(R31;留在網址內時 mqtt 以之取代 `username`,使連線與每則請求以不同身分受驗);等待名單期間斷線者只由 `opt.close` 通知(`.catch` 濾除 `W_COMOR_DISCONNECTED` 與 `W_COMOR_CLOSED`);其餘各鍵無效者取預設;(7)UTF-8 逾 65535 位元組之 `token` 超過 MQTT 欄位上限(mqtt 5.18.0 不寫出 CONNECT、下一 tick 發 `error`),該連線以 `reconnectPeriod: 0` 建立:`opt.error` 回報一次、不重連、建構之 Promise 依 R36 失敗;恰 65535 位元組照常連線.
 - 盤點:Grep `rd\(` 於 Client(`open`、`close`、`error`、`reconn` 4 處);Grep `rd\.strict\(` 於 Client(`token`、`url` 2 處);Grep `opt\.` 於 Client(讀取站點,不得有賦值);Grep `W_COMOR_` 於 Client;Grep `mqtt\.connect\(` 於 Client 1 處,其第 1 引數為 `readUrl` 重組之網址.
 - 判準:已套.
 - 測試:`api-optcheck`(使用者端 8 案)、`api-token`(9 案:預設、合法值原樣使用、網址內之帳密不用、無效值與無效 `opt` 之 reject、65535 位元組界線與逾長不重連)、`api-client`(`opt.url` 與取得名單失敗).
@@ -228,11 +228,11 @@
 |---|---|---|---|
 | `open` | `connect` 事件 | 訂閱、取得名單 | 訂閱即失敗,由 `notify` 之 `closed` 略過 |
 | `close` | `onOffline` | `reconn()` | `reconn` 首行之 `closed` |
-| `error` | 取得名單之 `.catch` | 無 | — |
-| `error` | `error` 事件 | 下層之連線結束處理 | `notify` 與 `reconn` 之 `closed` |
+| `error` | 取得名單之 `.catch`(經 `notifyNoFuncs`) | 無 | — |
+| `error` | `error` 事件(經 `notifyError`) | 下層之連線結束處理 | `notify` 與 `reconn` 之 `closed` |
 | `reconn` | 重連計時器 | `core()` | `core` 首行之 `closed` |
 
-- 盤點:Grep `callUser\(` 於 Client 2 行(定義、`notify` 內);Grep `notify\(` 6 行(定義 1、站點 5);Grep `fOpen|fClose|fError|fReconn` 之程式碼區,除讀取之 4 行外皆為 `notify` 之引數,不得有 `fOpen(` 之類直接呼叫.
+- 盤點:Grep `callUser\(` 於 Client 2 行(定義、`notify` 內);Grep `notify\(` 6 行(定義 1、站點 5);Grep `fOpen|fClose|fError|fReconn` 之程式碼區,除讀取之 4 行與 `notifyNoFuncs` 內判定 `fError === null` 之 1 行外皆為 `notify` 之引數,不得有 `fOpen(` 之類直接呼叫.
 - 判準:已套(5/5).
 - 測試:`api-callback`(子行程 `test/tools/callbackChild.mjs`:五個站點各以拋錯、關閉、關閉後拋錯執行,核對回呼之次序、連線數、其後之呼叫與浮現之例外)、`api-client`(未給 `opt.error` 者、`opt.error` 收到之引數).
 
@@ -243,7 +243,22 @@
 - 判準:已套.
 - 測試:`api-transfer`.
 
-### 已知限制(R26～R33)
+### R36 連線永久終止時,建構之 Promise 須落定
+
+- 規則(四套件同一段):連線已永久終止(不會再自動重連)而名單尚未取得者,建構之 Promise 以 `code` 為 `W_COMOR_DISCONNECTED` 之 Error reject,訊息為固定詞彙,不含網址與 token;已取得名單者不受影響;已呼叫 `close` 者(含於 `opt.close`、`opt.error` 內呼叫者)維持不落定;`opt.close`、`opt.error` 之通知次數與先後不因此改變.名單被拒而連線仍在或仍會重連者不屬之:維持其通知與其後之重試,Promise 不落定(伺服器端可能稍後才可用,改為 reject 會使原可自行恢復者失敗).
+- 本套件之站點:永久終止只發生於連線時被拒絕,有兩種:CONNACK 回非 0 者(驗證不通過、伺服器暫不可用等;mqtt 不再重連),與 `opt.token` 逾 65535 位元組者(R17(7)).兩者皆不發 `offline`,只發 `error` 與其後之 `close`;本套件之重連只由 `offline` 起,而會重連之中斷其 `offline` 必先於本套件所收之 `close`,故以 `close` 事件時未曾 `offline`(`offlined` 為 `false`)判定,不逐一列舉原因.訊息為 `connection is refused and will not reconnect`(與同族之 w-comor-socketio 同字).升 mqtt 時須重核 `offline` 與 `close` 之先後,及 CONNACK 回非 0 者不自行重連.
+- 盤點:Grep `offlined|pm\.reject\(` 於 Client 之程式碼區(`offlined` 3 處:宣告、`offline` 設定、`close` 判定;`pm.reject(` 3 處:選項無效、首次建立連線即拋錯、`close` 事件).
+- 判準:已套.
+- 測試:`api-nofuncs`(五種拒絕 × 未關閉、先關閉、於 `opt.error` 內關閉;重連時才被拒絕者;對照:名單已取得者、連不上而重連者;名單已取得後重連時才被拒絕而不再重連者,其後之呼叫立即以 `W_COMOR_DISCONNECTED` 失敗,關閉後為 `W_COMOR_CLOSED`)、`api-token`、`api-auth`、`api-client`.
+
+### R37 沒有可用之 `opt.error` 而取得名單失敗者之提示
+
+- 規則(四套件同一段):取得函數名單失敗一律經 `notifyNoFuncs(err)` 一處處理:已關閉者不做任何事;沒有可用之 `opt.error`(未給或給了而無效,即 `fError` 為 `null`)者先提示,再通知 `opt.error`.提示以 `rd.warn('error', 'a function to receive why the function list can not be obtained', 'none')` 輸出:只於 `opt.debug` 恰為 `true` 時輸出,每個行程一次(由 `rd.warn` 去除重複),訊息為固定詞彙,不含對端之文字、網址與 token.`opt.error` 給了而無效者,讀取選項時另有一則無效值之提示.未給 `opt.error` 又未開 `opt.debug` 者看不出原因.名單尚未取得時之連線失敗(連不上、握手或連線被拒)亦為取得名單失敗,同經此處;連線與取名單分開之套件(`w-comor-socketio`、`w-comor-mqtt`、`w-comor-websocket`)以同一份 `notifyError(err)` 依 `gotFuncs`(是否已取得過名單)判定:已取得者之重連失敗只通知 `opt.error`,不提示.只有中斷而沒有錯誤者不屬之,不提示.函數名、變數名、鍵與字樣四套件相同,修改須四者同改.
+- 盤點:Grep `notifyNoFuncs\(|notifyError\(|gotFuncs|fError === null` 於 Client 之程式碼區(`notifyNoFuncs(` 為定義 1、呼叫 2:名單失敗之 `.catch`、`notifyError` 內;`notifyError(` 為定義 1、呼叫 1:`error` 事件;`gotFuncs` 4 處:宣告、`notifyError` 內判定、首次取得名單處之判定與設定;`fError === null` 1 處).
+- 判準:已套.訂閱回覆通道失敗者無從取得名單,屬之.
+- 測試:`api-nofuncs`(`debug` 為真、假、未給 × `opt.error` 有效、未給、無效 × 失敗一次、多次;連線失敗之各種原因;名單已取得後之重連失敗、只有中斷者不提示).
+
+### 已知限制(R26～R37)
 
 1. **JSON 之元素數與深度沒有獨立上限**,只由位元組數上限間接限制;「請求大小須有上限」之要求僅部分滿足,待 wsemi 提供計數函數後四套件同改.
 2. **連線數不設上限**:單一來源之連線數由部署端(反向代理、防火牆)限制.
@@ -253,6 +268,7 @@
 6. 使用方之檢查函數自己以 `code` 為 `'TIMEOUT'` 之錯誤拒絕者,會被記為逾時,連線時亦以中斷處理(兩者皆為不通過).
 7. 首次以外之重連而取得名單失敗者:`opt.error` 收到原因,而既有映射物件不更新,其函數仍綁在前一條連線,呼叫得 `W_COMOR_DISCONNECTED`,至下次重連成功為止.
 8. `opt.funLog` 回傳自製之 thenable(非 Promise)而 reject 者,`getDiag` 只處理原生 Promise,不另包裝.
+9. 名單失敗與連線失敗之原因只經 `opt.error` 通知;未給 `opt.error` 又未開 `opt.debug` 者看不出原因(R37).
 
 ## 三、測試規則
 
@@ -290,6 +306,7 @@
 
 ## 四、變更紀錄
 
+- 2026-12-26(晚於 1.1.78):新增 R36(連線永久終止而名單尚未取得者,建構之 Promise 由不落定改為 reject;原 R17(7)所定逾長 `token` 之不落定隨之取代)與 R37(沒有可用之 `opt.error` 而名單失敗之提示);R06、R07、R17、R34 更新.破壞性變更見 README〈Upgrade notes: a refused connection rejects (after 1.1.78)〉.新增 `test/api-nofuncs.test.mjs`,`kit.mjs` 之 `startFakeBroker` 新增 `drop`.
 - 2026-12-26(晚於 1.1.77,第七輪):新增 R35(保留名稱);新增 `src/util/`(`packField`、`packReply`、`genClose`,同族四套件同一份);R03、R13(關閉之重入)、R05、R10～R12、R16、R17、R26、R28、R29、R31(空白與控制字元、不完整之回覆)、R32(包裝物件、不留空上層)、R34(經 `notify`)改寫或更新盤點.破壞性變更(已併入 README 同一節):輸入無法傳輸者 reject;`opt.funcs` 讀不到者拒絕啟動;`opt.url` 含空白或控制字元者拒絕;不完整之回覆使該次呼叫 reject;`getFuncs` 不列入名單.新增 `test/api-transfer.test.mjs`、`test/api-close-reentry.test.mjs`、`test/unit-util.test.mjs`.
 - 2026-12-24(晚於 1.1.77,第六輪):新增 R34(使用端之四個回呼改經 `callUser` 呼叫,拋錯不再使重連與取得名單停住,例外仍浮現);R12 增列序列化途中關閉者以 `W_COMOR_CLOSED` reject(原為 `W_COMOR_DISCONNECTED` 或 `W_COMOR_INVALID_INPUT`,已併入 README 同一節);R32 之名單測試補「一段之內含點號」;R13、R21、R31 更新盤點.新增 `test/api-callback.test.mjs`、`test/tools/callbackChild.mjs`.
 - 2026-12-24(晚於 1.1.77,第五輪):R31 之 `opt.url` 改為解析一次、以解析後之主機重新組出網址再交給 mqtt(原為逐一排除會被截斷之字元,瀏覽器建置檔另有九種字元未涵蓋);主機改為列舉可用字元並限長度,埠 0 拒絕;網址內之帳密不再交給 mqtt,`auth: null` 隨之移除(R17).破壞性變更已併入 README 同一節之同一列.

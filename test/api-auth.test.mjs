@@ -29,10 +29,11 @@ describe('api-auth: 使用者身份驗證與依token過濾函數', function() {
         await srv.close()
     })
 
-    it('驗證不通過之token: 使用者端收到"Not authorized"錯誤, 不open, 不取得映射, 伺服器不登錄該使用者端', async function() {
+    it('驗證不通過之token: 使用者端收到"Not authorized"錯誤, 不open, 建構之Promise失敗, 伺服器不登錄該使用者端', async function() {
         //spec: resolve(false)為驗證不通過
         //mqtt 5.16行為變更: CONNACK被拒時回報error(code 5)並關閉socket, 不改寫呼叫端之options
         let c = startClient(URL, 'bad')
+        let end = withTimeout(c.pm, 15000, 'settle').then(() => null, (e) => e)
         await c.log.wait('error', 1)
         let err = c.log.datas('error')[0]
         assert.match(err.message, /not authorized/i)
@@ -40,11 +41,9 @@ describe('api-auth: 使用者身份驗證與依token過濾函數', function() {
         assert.strictEqual(c.log.count('open'), 0)
         assert.ok(slog.datas('token').includes('bad'))
 
-        //映射物件未取得(Promise維持未決)
-        let st = await Promise.race([c.pm.then(function() {
-            return 'resolved'
-        }), Promise.resolve('pending')])
-        assert.strictEqual(st, 'pending')
+        //映射物件未取得, 其後不再重連, 故建構之Promise失敗(R36)
+        assert.strictEqual((await end).code, 'W_COMOR_DISCONNECTED')
+        assert.strictEqual(c.log.count('error'), 1)
 
         //伺服器端未登錄該使用者端(onClientChange未被觸發)
         assert.strictEqual(slog.count('clients'), 0)

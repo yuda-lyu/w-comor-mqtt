@@ -8,7 +8,7 @@ import { startServerFree, createEventLog, withTimeout } from './tools/helper.mjs
 //  opt.token未給(undefined、null)取預設'*', 合法之非空字串原樣使用; 給了而無效以固定訊息reject建構之Promise, 不建立連線、不起計時器、不讀其餘之鍵
 //  opt給了而非一般物件以'invalid opt: must be a readable object' reject; opt為undefined、null各鍵取預設
 //  opt.url內之使用者名稱與密碼一律不用, 連線與每則請求之驗證皆只收到opt.token
-//  UTF-8編碼逾65535位元組之token超過MQTT之欄位上限: opt.error回報一次, 不重連, Promise不落定
+//  UTF-8編碼逾65535位元組之token超過MQTT之欄位上限: opt.error回報一次, 不重連, 建構之Promise以W_COMOR_DISCONNECTED失敗(R36)
 
 
 const MSG_TOKEN = 'invalid opt.token: must be a non-empty well-formed string'
@@ -213,7 +213,7 @@ describe('api-token: 使用者端opt.token之檢查與長度界線', function() 
         }
     })
 
-    it('token逾65535位元組(含字數未逾而位元組逾者): opt.error回報一次, 不重連, 建構之Promise不落定, close可結束', async function() {
+    it('token逾65535位元組(含字數未逾而位元組逾者): opt.error回報一次, 不重連, 建構之Promise以W_COMOR_DISCONNECTED失敗, close可結束', async function() {
         let tokens = ['a'.repeat(65536), '中'.repeat(21846), '😀'.repeat(16384)]
         let from = r.log.datas('token').length
         let cs = tokens.map(function(token) {
@@ -241,18 +241,16 @@ describe('api-token: 使用者端opt.token之檢查與長度界線', function() 
             assert.strictEqual(connects.filter((v) => v.username === c.token).length, 1, 'no further connect attempts')
             assert.strictEqual(c.self.options.reconnectPeriod, 0)
             assert.ok(!c.self.reconnectTimer)
-            assert.strictEqual(c.st.state, 'pending')
+            assert.deepStrictEqual([c.st.state, c.st.value.code], ['rejected', 'W_COMOR_DISCONNECTED'])
+            assert.ok(!c.st.value.message.includes(c.token.slice(0, 2)), 'message must not hold the token')
             await withTimeout(c.pm.close(), 5000, 'close overlong')
         }
         assert.strictEqual(r.log.datas('token').length, from, 'overlong token must never reach authenticate')
     })
 
-    it('token逾65535位元組且未給任何回呼: 行程不中斷, 建構之Promise不落定, close可結束', async function() {
-        let n = connects.length
+    it('token逾65535位元組且未給任何回呼: 行程不中斷, 建構之Promise以W_COMOR_DISCONNECTED失敗, close可結束', async function() {
         let c = create({ url: url(), token: 'b'.repeat(70000) })
-        let self = connects[n].self
-        await withTimeout(new Promise((resolve) => self.once('error', resolve)), 10000, 'error event')
-        assert.strictEqual(c.st.state, 'pending')
+        await assert.rejects(withTimeout(c.pm, 10000, 'settle'), { code: 'W_COMOR_DISCONNECTED' })
         await withTimeout(c.pm.close(), 5000, 'close')
     })
 

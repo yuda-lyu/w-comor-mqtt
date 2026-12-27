@@ -217,7 +217,7 @@ export async function withConsole(fn) {
 
 /**
  * 起一個假伺服器(非本套件之伺服器, 只收MQTT), 使用者端送來之每則請求交handler(d, send, topic)處理: d為解析後之請求, send(內容)發布至同一通道(物件轉JSON, 字串原樣)
- * 回傳{ url, port, marker, close }: marker(topic)另發布一則不含_id與output之標記訊息(使用者端略過它), 於使用者端確認收到時resolve;
+ * 回傳{ url, port, marker, drop, close }: drop()由伺服器端結束目前全部連線; marker(topic)另發布一則不含_id與output之標記訊息(使用者端略過它), 於使用者端確認收到時resolve;
  * 同一連線依序處理, 故標記被確認時其前之回覆必已處理完, 供「沒有發生」類斷言作為同步點
  */
 export async function startFakeBroker(handler) {
@@ -263,6 +263,11 @@ export async function startFakeBroker(handler) {
                 waiters.push(resolve)
                 publish(topic, 'marker', 1)
             })
+        },
+        drop: function() {
+            for (let client of Object.values(aedes.clients)) {
+                client.conn.end()
+            }
         },
         close: async function() {
             await new Promise(function(resolve) {

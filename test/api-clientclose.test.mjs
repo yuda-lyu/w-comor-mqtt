@@ -256,14 +256,15 @@ describe('api-clientclose: 關閉使用者端', function() {
     })
 
     it('驗證被拒之使用者端可close, 伺服器端不登錄', async function() {
-        //spec: 驗證不通過之使用者端(Promise未決)仍可經其close關閉
+        //spec: 驗證不通過之使用者端(建構之Promise已失敗, R36)仍可經其close關閉
         let s = await startServerFree({
             verify: function() {
                 return false
             },
         })
         let c = startClient(`mqtt://localhost:${s.port}`, 'bad')
-        await c.log.wait('error', 1)
+        await assert.rejects(withTimeout(c.pm, 15000, 'settle'), { code: 'W_COMOR_DISCONNECTED' })
+        assert.strictEqual(c.log.count('error'), 1)
         await withTimeout(c.pm.close(), 10000, 'close')
         assert.strictEqual(s.log.count('clients'), 0)
         await s.srv.close()

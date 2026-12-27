@@ -1075,7 +1075,7 @@ describe('api-client: 取得函數名稱清單失敗', function() {
         try {
             for (let url of [`mqtt://127.0.0.1:${r.port}`, `ws://127.0.0.1:${r.portWeb}`]) {
                 let c = startClient(url, 'bad')
-                await c.log.wait('error', 1)
+                await assert.rejects(withTimeout(c.pm, 15000, url), { code: 'W_COMOR_DISCONNECTED' }) //連線已永久終止(R36)
                 await flush(5)
                 assert.equal(c.log.count('error'), 1)
                 assert.equal(c.log.datas('error')[0].code, 5)
