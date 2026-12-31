@@ -4,7 +4,7 @@ import WComorMqttClient from '../src/WComorMqttClient.mjs'
 import { startServerFree, createEventLog, withTimeout } from './tools/helper.mjs'
 
 
-//spec(src/WComorMqttClient.mjs jsdoc; sgud/rule/rulebook.md R17):
+//spec(src/WComorMqttClient.mjs jsdoc; sgud/rule/rulebook_client.md R17):
 //  opt.token未給(undefined、null)取預設'*', 合法之非空字串原樣使用; 給了而無效以固定訊息reject建構之Promise, 不建立連線、不起計時器、不讀其餘之鍵
 //  opt給了而非一般物件以'invalid opt: must be a readable object' reject; opt為undefined、null各鍵取預設
 //  opt.url內之使用者名稱與密碼一律不用, 連線與每則請求之驗證皆只收到opt.token

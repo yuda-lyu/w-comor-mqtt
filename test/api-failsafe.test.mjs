@@ -8,7 +8,7 @@ import { withTimeout, getFreePorts } from './tools/helper.mjs'
 import { openRaw, openChannel, callRaw, encPublish, encConnect, encDisconnect } from './tools/rawMqtt.mjs'
 
 
-//spec(src/WComorMqttServer.mjs jsdoc〈執行期失敗之回報〉, sgud/rule/rulebook.md R15):
+//spec(src/WComorMqttServer.mjs jsdoc〈執行期失敗之回報〉, sgud/rule/rulebook_access.md R15):
 //  任何遠端輸入與使用端注入函數之結果(authenticate拋錯或拒絕, onClientChange拋錯或拒絕, server與broker之error事件, 兩個port之不合規位元組, 各種形狀之請求)皆不使行程結束,
 //  且不產生未處理之拒絕; 其後另一連線之呼叫仍正常; 失敗交opt.funLog回報, 其第1、2引數與行程輸出皆不含原生錯誤訊息(第3引數為遮蔽憑證後之錯誤)
 //可能使行程結束之案一律在子行程(test/tools/failChild.mjs)內跑, 父行程斷言子行程之離開碼與其後之呼叫

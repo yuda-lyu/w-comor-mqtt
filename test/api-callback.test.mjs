@@ -2,7 +2,7 @@ import assert from 'assert/strict'
 import { runChild } from './tools/kit.mjs'
 
 
-//spec(src/WComorMqttClient.mjs jsdoc; sgud/rule/rulebook.md R34):
+//spec(src/WComorMqttClient.mjs jsdoc; sgud/rule/rulebook_client.md R34):
 //  open、close、error、reconn拋錯者, 例外照樣浮現(下一輪事件迴圈原樣拋出, 為同一個物件), 不打斷本套件之重連、取得名單與各呼叫之落定
 //  於回呼內呼叫close()者(含其後拋錯者), 不再有任何回呼, 不再重連
 //各情形於同一個子行程內同時進行(test/tools/callbackChild.mjs), 拋出之例外由該行程之uncaughtException收下

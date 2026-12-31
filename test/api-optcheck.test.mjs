@@ -11,7 +11,7 @@ import { resetWarned } from './tools/kit.mjs'
 import { openChannel, callRaw, encPublish } from './tools/rawMqtt.mjs'
 
 
-//spec(src/WComorMqttServer.mjs, src/WComorMqttClient.mjs jsdoc; sgud/rule/rulebook.md R16與R17):
+//spec(src/WComorMqttServer.mjs, src/WComorMqttClient.mjs jsdoc; sgud/rule/rulebook_access.md R16與rulebook_client.md R17):
 //  opt於建立時讀取一次(非一般物件之opt, port, portWeb, authenticate, filterFuncs給了而無效者皆於建構時以Promise reject拒絕, 不改為預設)
 //  回覆之錯誤訊息為固定詞彙(can not authenticate token, can not filter functions, can not find function, can not serialize output)且皆帶reject旗標, 不含輸入與原生錯誤文字
 //  函數名稱須為非空字串且同時為opt.funcs之自有函數與該token可用者; opt.funcs非一般物件視為未給; filterFuncs之結果非陣列、拋錯、拒絕皆以同一固定訊息回覆

@@ -7,7 +7,7 @@ import { resetWarned, startServerLogged, startFakeBroker, watchUnhandled, withMo
 
 
 //尚未取得函數名單之使用者端
-//spec(src/WComorMqttClient.mjs jsdoc; sgud/rule/rulebook.md R36、R37):
+//spec(src/WComorMqttClient.mjs jsdoc; sgud/rule/rulebook_client.md R36、R37):
 //  連線已永久終止(連線被拒絕而mqtt不再重連: CONNACK回非0者, 或token逾65535位元組)而名單尚未取得者, 建構之Promise以W_COMOR_DISCONNECTED落定; 已取得名單者不受影響, 已呼叫close者維持不落定; opt.error之次數不變
 //  其餘之中斷每5秒重連, Promise不落定
 //  取得名單失敗(含名單尚未取得時之連線失敗)而沒有可用之opt.error者, opt.debug恰為true時警告一次, 其後不再輸出; 名單已取得後之重連失敗只通知opt.error

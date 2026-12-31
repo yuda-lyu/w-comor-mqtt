@@ -7,7 +7,7 @@ import { openChannel, callRaw } from './tools/rawMqtt.mjs'
 import * as nsFuncs from './tools/nsFuncs.mjs'
 
 
-//spec(src/WComorMqttServer.mjs jsdoc; sgud/rule/rulebook.md R06、R16與〈監聽位址與埠0〉):
+//spec(src/WComorMqttServer.mjs jsdoc; sgud/rule/rulebook_access.md R06、R16與rulebook_server.md〈監聽位址與埠0〉):
 //  未給opt.authenticate者於全部選項檢查通過後、開始監聽前固定提示一次, 不受opt.debug影響, funLog之失敗不影響啟動
 //  opt.host未給則監聽全部網路介面, 給了而無效者拒絕; port與portWeb為0者由系統配發, 回傳與啟動輸出皆為實際埠
 //  opt.funcs須為一般物件(含Object.create(null)與模組命名空間), 其餘視為未給

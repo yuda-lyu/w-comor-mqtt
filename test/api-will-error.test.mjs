@@ -7,7 +7,7 @@ import { startServerFree, getFreePorts, withTimeout, waitUntil } from './tools/h
 import { connectRaw, subscribeRaw } from './tools/rawMqtt.mjs'
 
 
-//spec(src/WComorMqttServer.mjs jsdoc〈執行期失敗之回報〉, sgud/rule/rulebook.md R24):
+//spec(src/WComorMqttServer.mjs jsdoc〈執行期失敗之回報〉, sgud/rule/rulebook_server.md R24):
 //  aedes於連線時刪除舊遺囑失敗不使行程結束, 以opt.funLog回報(reason為'broker'), 訊息只含固定詞彙與錯誤之安全摘要; 連線與呼叫照常
 //可能使行程結束之案(修前即unhandledRejection)在子行程(test/tools/willChild.mjs, 不掛unhandledRejection處理器)內跑
 const CHILD = path.join(path.dirname(fileURLToPath(import.meta.url)), 'tools', 'willChild.mjs')

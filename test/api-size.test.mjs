@@ -4,7 +4,7 @@ import { TAG, startServerLogged, withHooks, flush } from './tools/kit.mjs'
 import { openRaw, connectRaw, openChannel, callRaw, encConnect, encSubscribe, encPublish, WS_BAD_FRAME } from './tools/rawMqtt.mjs'
 
 
-//spec(src/WComorMqttServer.mjs jsdoc〈大小上限〉; sgud/rule/rulebook.md〈大小上限〉):
+//spec(src/WComorMqttServer.mjs jsdoc〈大小上限〉; sgud/rule/rulebook_server.md〈大小上限〉):
 //  使用者端送來之單一MQTT封包至多opt.maxMessageBytes位元組, 恰等於者照收, 超過者中斷該連線且函數不執行; 伺服器之回覆不受此限; 未給或給了而無效者取預設104857600
 //  通過驗證前每條連線至多收取524288位元組且至多分4096次取得, 超過即中斷(含先送出不合規之WebSocket框者); 只計CONNECT本身, 其後接著送來之資料不計入; 通過後解除
 

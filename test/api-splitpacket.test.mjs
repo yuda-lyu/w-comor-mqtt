@@ -3,7 +3,7 @@ import { startServerFree, makeFuncs } from './tools/helper.mjs'
 import { encConnect, encSubscribe, encPublish, openRaw } from './tools/rawMqtt.mjs'
 
 
-//spec(sgud/rule/rulebook.md R25): 一個封包分成多段而同時到達時, 伺服器須讀完全部再處理, 不得只處理第一段後即停住(Node 26起read()每次只回緩衝中第一個區塊)
+//spec(sgud/rule/rulebook_server.md R25): 一個封包分成多段而同時到達時, 伺服器須讀完全部再處理, 不得只處理第一段後即停住(Node 26起read()每次只回緩衝中第一個區塊)
 //port皆由listen(0)取得
 
 

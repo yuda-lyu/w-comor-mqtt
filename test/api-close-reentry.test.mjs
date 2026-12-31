@@ -6,7 +6,7 @@ import { startServerLogged, startFakeBroker, flush, withMockTimers } from './too
 import { openChannel } from './tools/rawMqtt.mjs'
 
 
-//spec(src jsdoc; sgud/rule/rulebook.md 〈關閉〉):
+//spec(src jsdoc; sgud/rule/rulebook_server.md與rulebook_client.md 〈關閉〉):
 //  close()於執行任何關閉動作之前即記下所回傳之Promise, 關閉途中再呼叫者(含於onClientChange內)得同一個Promise, 關閉動作恰一次
 //  於onClientChange內關閉者, 最後一次通知為空陣列
 //  伺服器端之close()待兩個port皆關閉後才完成

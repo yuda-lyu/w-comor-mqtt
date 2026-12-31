@@ -11,7 +11,7 @@ let URL = null
 
 
 //spec: aedes GHSA-52qw-whmv-87c5(1.1.3修補)——單一封包以constructor/__proto__等為topic或clientId, 不得使broker崩潰(遠端DoS)
-//修前紅: 對aedes 0.51.0執行同一探測(test/tools/protoAttack.mjs), 12個名稱皆於CONNECT即產生未捕捉例外(TypeError: this.clients[client.id].close is not a function), 記於sgud/exp/experience.md
+//修前紅: 對aedes 0.51.0執行同一探測(test/tools/protoAttack.mjs), 12個名稱皆於CONNECT即產生未捕捉例外(TypeError: this.clients[client.id].close is not a function), 記於sgud/exp/experience_20261222.md
 describe('api-protokeys: 以Object.prototype同名字串為clientId或topic不使broker崩潰', function() {
 
     let srv = null

@@ -5,10 +5,10 @@ import { startServerFree, startClient, closeClients, withTimeout, makeFuncs } fr
 import { connectRaw, subscribeRaw, unsubscribeRaw, encConnect, encSubscribe, encUnsubscribe, encPublish, encDisconnect, openRaw } from './tools/rawMqtt.mjs'
 
 
-//spec(src/WComorMqttServer.mjs jsdoc〈訂閱數上限〉〈MQTT協定版本〉, sgud/rule/rulebook.md R18、R19):
+//spec(src/WComorMqttServer.mjs jsdoc〈訂閱數上限〉〈MQTT協定版本〉, sgud/rule/rulebook_server.md R18、R19):
 //  每個連線之訂閱過濾式數上限為opt.maxSubscriptions(未給或無效取10), 超出之過濾式該主題之SUBACK為失敗碼128, 連線不中斷, 且不核准(不得發布到該通道)
 //  authorizeSubscribe之每條路徑皆回呼: 被拒、出錯、超出上限、還原訂閱後, 同一連線之下一個SUBSCRIBE仍被處理
-//  只接受MQTT 3.1與3.1.1, 其餘版本(MQTT 5.0)直接中斷連線而不回CONNACK
+//  只接受MQTT 3.1與3.1.1, 其餘版本(MQTT 5.0)回CONNACK 1後中斷連線
 //port皆由listen(0)取得
 
 
@@ -418,15 +418,15 @@ for (let transport of ['tcp', 'ws']) {
             }
         })
 
-        it('MQTT 5.0: 直接中斷連線, 不回CONNACK, 不呼叫authenticate, 連線數不變, 之後3.1.1仍可連線', async function() {
-            //spec: 其餘版本直接中斷連線而不回CONNACK
+        it('MQTT 5.0: 回CONNACK 1後中斷連線, 不呼叫authenticate, 連線數不變, 之後3.1.1仍可連線', async function() {
+            //spec: 其餘版本回CONNACK 1(不支援之協定版本)後中斷連線
             let tokens = log.datas('token').length
             let clients = log.datas('clients').length
             let s = await openRaw(ports)
             socks.push(s)
             s.send(encConnect({ clientId: `v5-${transport}`, username: 'tok', version: 5 }))
             await withTimeout(s.closedPm, 10000, 'v5 connection closed')
-            assert.deepStrictEqual(s.packets, [], 'no CONNACK for MQTT 5')
+            assert.deepStrictEqual(s.packets, [{ type: 'connack', sessionPresent: false, returnCode: 1 }], 'CONNACK 1 for MQTT 5')
             assert.strictEqual(log.datas('token').length, tokens, 'authenticate must not be called')
             assert.strictEqual(log.datas('clients').length, clients, 'client must not be registered')
 

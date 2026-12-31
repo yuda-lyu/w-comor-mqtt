@@ -4,7 +4,7 @@ import { startServerFree, startClient, closeClients, withTimeout } from './tools
 import { openChannel, callRaw } from './tools/rawMqtt.mjs'
 
 
-//spec(src/WComorMqttServer.mjs jsdoc; sgud/rule/rulebook.md R11):
+//spec(src/WComorMqttServer.mjs jsdoc; sgud/rule/rulebook_access.md R11):
 //  函數reject或拋錯之值以wsemi cvErr轉為{ err, name, code }與reject旗標回覆: err恆為非空字串, name與code只在該值為錯誤時才可能有(code只收有限數字與非空字串),
 //  憑證樣式與名稱為password等之鍵值先遮蔽, 函數與類別回'[Function]'(不傳原始碼), 不含stack與cause
 //  使用者端之呼叫以W_COMOR_REMOTE_ERROR reject, message為err, remoteName與remoteCode為name與code(有才有)

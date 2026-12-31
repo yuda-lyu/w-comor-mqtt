@@ -5,7 +5,7 @@ import { fileURLToPath } from 'url'
 import { scanConsole, stripComments } from './tools/scanConsole.mjs'
 
 
-//spec(src/WComorMqttServer.mjs jsdoc〈執行期失敗之回報〉, sgud/rule/rulebook.md R15):
+//spec(src/WComorMqttServer.mjs jsdoc〈執行期失敗之回報〉, sgud/rule/rulebook_access.md R15):
 //  原本之console.log('execFunction catch', err)與console.log('publish: error:', err)改交funLog回報, 不輸出原生錯誤; 啟動成功之兩行console.log維持
 //  守門: 各原始檔之console站點(去除註解後)以檔數釘住, 新增或消失皆使測試失敗
 const DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src')

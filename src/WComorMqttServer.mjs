@@ -154,7 +154,9 @@ function guardPreAuth(conn, socket) {
  *
  * 大小上限: 使用者端送來之單一MQTT封包(固定標頭加其後全部)至多opt.maxMessageBytes位元組，恰等於者照收，超過者中斷該連線且函數不執行(使用者端之該次呼叫以W_COMOR_DISCONNECTED失敗，5秒後重連)；對每一種封包生效，含帶token之連線封包，故須大於token與使用者端識別碼所占之大小，否則全部使用者端皆連不上；伺服器之回覆不受此限。portWeb另受ws套件單則訊息100 MiB之限制，設更大之值於該port無效，設較小之值者仍先收完一則WebSocket訊息再判定。通過驗證前，每條連線至多收取524288位元組且至多分4096次取得，超過即中斷；MQTT允許之最大連線封包(327699位元組)裝得下，但分段過多或經WebSocket拆成極小訊息而逾次數者除外。JSON之元素數與深度不另設限，只由上列位元組數間接限制
  *
- * MQTT協定版本: 只接受MQTT 3.1與3.1.1(本套件之使用者端為3.1.1)，其餘版本(含MQTT 5.0)之CONNECT直接中斷連線而不回CONNACK，不呼叫authenticate
+ * MQTT協定版本: 只接受MQTT 3.1與3.1.1(本套件之使用者端為3.1.1)，其餘版本(含MQTT 5.0)之CONNECT回CONNACK 1(不支援之協定版本，格式為3.1.1)後中斷連線，不呼叫authenticate
+ *
+ * 收到CONNACK之前: 使用者端不等CONNACK即送出之封包先留置，驗證通過後依序處理，不通過者一則皆不處理；至多42則(aedes之queueLimit)，超過者中斷連線而不回CONNACK
  *
  * 使用者端傳來之訊息須為JSON物件，非物件者(如null、數字、字串、陣列)與無法解析者不處理亦不回覆，其餘每則請求皆有回覆。回覆只含_id、output與reject，不含請求之token、func、input與其他鍵；函數正常完成者無reject，其餘情形reject一律為true，使用者端之該次呼叫以W_COMOR_REMOTE_ERROR失敗。每則請求依序: 驗證token、取得該token可用之函數名稱、判定函數名稱(須為非空字串且同時為opt.funcs之函數與該token可用者)、執行。函數reject或拋錯之值以wsemi cvErr轉為{ err, name, code }: err恆為非空字串, name與code只在該值為錯誤時才可能有(code只收有限數字與非空字串), 憑證樣式與名稱為password等之鍵值先遮蔽, 函數與類別回'[Function]'(不傳原始碼), 不含stack與cause, 非錯誤之值取其文字(字串原樣, 有非空字串message之物件取該message, 其餘物件為JSON), 得不到任何文字時err為'unknown error'；函數自己resolve含err之資料者仍為正常完成
  *
@@ -171,11 +173,11 @@ function guardPreAuth(conn, socket) {
  * @param {Function} [opt.authenticate] 輸入使用者身份認證函數，供伺服器端驗證之用，函數會傳入使用者端連線之token參數，回傳布林值或Promise，結果恰為true才通過，其餘一律不通過，判定與時限見上；連線時與每則請求皆以同一判定。未給(undefined與null)則不驗證(全部通過)並於啟動時提示一次，給了而非函數者拒絕invalid opt.authenticate: must be a function(訊息固定、不含傳入之值，不改為不驗證)
  * @param {Function} [opt.filterFuncs] 輸入依token過濾可用函數名稱之函數，傳入(token, funcs)，funcs為全部函數名稱之複本，回傳陣列或Promise，結果為該token可用之函數名稱陣列，宜逐一列出允許者，使日後新增之函數維持不開放；每次呼叫皆依該呼叫之token計算，過濾結果只對該token有效，且呼叫函數時亦以該結果驗證；reject、拋錯、逾opt.checkTimeoutMs或結果非陣列時，該次呼叫以固定訊息'can not filter functions'失敗，函數不執行；未給(undefined與null)則全部函數皆可用，給了而非函數者拒絕invalid opt.filterFuncs: must be a function(訊息固定、不含傳入之值，不改為全部可用)
  * @param {Integer} [opt.checkTimeoutMs=10000] 輸入opt.authenticate與opt.filterFuncs每次執行之時限(毫秒，各別計時)，須為1~2147483647之整數(字串型整數亦可)，未給或給了而無效者取預設10000，逾時視為不通過
- * @param {Object} [opt.funcs={}] 輸入伺服器端供使用者端呼叫之函數物件，各key為函數名稱，對應value為函數本體(非函數者略過)，須為一般物件(含Object.create(null)與import * as之模組命名空間)，類別實例、陣列等非一般物件視為未給，無法讀取者(讀取opt.funcs或其成員即拋錯、已撤銷之Proxy)拒絕invalid opt.funcs: must be a readable object。各函數之輸入需為單一物件，而各函數回傳皆為Promise，可通過resolve與reject回傳結果，執行不設時限。函數只收到input，不知道呼叫者是誰；input內自報之身分不可當成授權依據；opt.filterFuncs限制的是能呼叫哪些函數，不是能動哪些資料。名稱getFuncs為保留名稱(使用者端以此取得函數名稱清單)，不列入名單，有此函數者於啟動時提示一次，不受opt.debug影響，其餘函數照常。頂層名稱不可用then(使用者端略過該名稱而無法呼叫，因操作物件由Promise交出，含名為then之函數者會被當成Promise)，'then.x'與'a.then'可用；名稱任一段為constructor、prototype或__proto__者，使用者端亦略過。預設{}
+ * @param {Object} [opt.funcs={}] 輸入伺服器端供使用者端呼叫之函數物件，各key為函數名稱，對應value為函數本體(非函數者略過)，須為一般物件(含Object.create(null)與import * as之模組命名空間)，類別實例、陣列等非一般物件視為未給，無法讀取者(讀取opt.funcs或其成員即拋錯、已撤銷之Proxy)拒絕invalid opt.funcs: must be a readable object。各函數之輸入需為單一物件，而各函數回傳皆為Promise，可通過resolve與reject回傳結果，執行不設時限。函數只收到input，不知道呼叫者是誰；input內自報之身分不可當成授權依據；opt.filterFuncs限制的是能呼叫哪些函數，不是能動哪些資料。名稱getFuncs為保留名稱(使用者端以此取得函數名稱清單)，不列入名單，有此函數者於啟動時提示一次，不受opt.debug影響，其餘函數照常。名單與各函數於建立時取一次，其後增加、刪除或改寫opt.funcs之成員者不影響本服務，函數內之this為所給之opt.funcs。頂層名稱不可用then與toJSON(使用者端略過該名稱而無法呼叫：操作物件由Promise交出，含名為then之函數者會被當成Promise；含名為toJSON之函數者，以JSON.stringify處理該物件即送出一次呼叫)，'then.x'、'a.then'與'a.toJSON'可用；名稱任一段為constructor、prototype或__proto__者，使用者端亦略過。預設{}
  * @param {Integer} [opt.maxMessageBytes=104857600] 輸入使用者端送來之單一MQTT封包之位元組數上限，須為1~2147483647之整數(字串型整數亦可)，未給或給了而無效者取預設104857600(100 MiB)而不取不限，亦適用於帶token之連線封包，見上
  * @param {Integer} [opt.maxSubscriptions=10] 輸入每個使用者端連線可同時訂閱之過濾式數上限，須為正整數(字串型整數亦可)，預設10，未給或給了而無效(含0、負數、非整數)者取預設10而不取不限；同一個SUBSCRIBE封包內被授權拒絕之主題仍先占用該封包之名額(見上)
  * @param {Function} [opt.onClientChange] 輸入使用者端連線數變更時之回呼函數，傳入(clients, opt)，clients為連線物件之複本，opt為呼叫端所給之原物件(port給0者其值仍為0，實際埠取自回傳物件)，其拋錯或回傳被拒絕之Promise時不影響連線與請求，改交funLog回報(reason為'onClientChange')
- * @param {Boolean} [opt.debug=false] 輸入是否於opt出現非預期輸入(含未宣告之鍵)時輸出警告，debug、funLog、logDetail三鍵本身無效者除外(取預設而不警告)，須恰為true才生效，預設false
+ * @param {Boolean} [opt.debug=false] 輸入是否於opt出現非預期輸入(含未宣告之鍵)時輸出警告，debug、funLog、logDetail三鍵本身無效者除外(取預設而不警告)，每個行程對同一選項各一次，須恰為true才生效，預設false
  * @param {Function} [opt.funLog] 輸入警告、提示與執行期失敗之輸出函數，其拋錯與回傳之rejection皆忽略，未給或非函數則用console.warn。引數有兩種形狀: 執行期失敗為(msg, { fn, reason, errType, errCode }, err)，啟動時之提示為(msg, { fn, reason })且reason為'noAuthenticate'(未設驗證)或'reservedName'(opt.funcs含保留名稱getFuncs)；opt無效之警告為(msg, { fn, reason, key })，須opt.debug為true才輸出。前兩者不受opt.debug影響
  * @param {Boolean} [opt.logDetail=false] 輸入未給opt.funLog時是否改以錯誤本身(遮蔽憑證後，含錯誤訊息)作為console.warn之第2引數，供除錯用，須恰為true才生效，預設false
  * @returns {Promise} 回傳Promise，於兩個port皆開始監聽後resolve為伺服器控制物件{ port, portWeb, close }，port與portWeb為實際監聽之埠，close為async函數，會立即中斷全部連線(含尚未完成連線交握者)並關閉兩個port，重複呼叫(含於onClientChange內呼叫者)回傳同一個Promise，關閉動作恰一次，執行中之函數會跑完但不回覆；opt無效、或若port被占用等原因無法監聽則reject，須await或.catch
@@ -271,8 +273,8 @@ function WComorMqttServer(opt) {
     let diag = null
     let maxMessageBytes = 104857600
     let maxSubscriptions = 10
-    let optFuncs = null
-    let funcs = [] //全部可用函數名稱(只含自有且為函數之鍵), 僅於下方try內賦值, 之後不再改動(各token可用之函數另由getAllowedFuncs依token取得)
+    let optFuncs = null //opt.funcs, 為各函數內之this
+    let fns = new Map() //開放之函數(名稱對應函數本體), 只含自有且值為函數者; 名單與函數本體皆於建立時一次取妥, 其後增刪改opt.funcs不影響已建立之服務
     try {
 
         //rd, opt本身未給(undefined, null)視為未給而各鍵取預設; 給了而非一般物件或不可讀者, 由下方port之嚴格讀取拒絕invalid opt: must be a readable object(dspec V4)
@@ -314,11 +316,9 @@ function WComorMqttServer(opt) {
         rd.strict('funcs', null, (v) => Object.getPrototypeOf(v) !== undefined, 'a readable object')
         optFuncs = rd('funcs', null, isPlainObj, 'a plain object', 'none')
 
-        //funcs, 列舉與讀取成員於此處(存取器或代理物件可能拋錯, 與opt無效同樣以Promise reject回應, 不同步拋錯)
+        //fns, 列舉與讀取成員於此處(存取器或代理物件可能拋錯, 與opt無效同樣以Promise reject回應, 不同步拋錯)
         try {
-            funcs = keys(optFuncs).filter(function(k) {
-                return isfun(optFuncs[k])
-            })
+            fns = new Map(keys(optFuncs).map((k) => [k, optFuncs[k]]).filter((v) => isfun(v[1])))
         }
         catch (err) {
             throw new Error('invalid opt.funcs: must be a readable object')
@@ -337,13 +337,14 @@ function WComorMqttServer(opt) {
 
 
     //hasReserved, getFuncs為使用者端取得函數名稱清單所用之保留名稱, 同名之函數無法被呼叫, 故不列入名單並提示一次, 時機同上, 不受opt.debug控制
-    let hasReserved = funcs.includes('getFuncs')
-    funcs = funcs.filter(function(k) {
-        return k !== 'getFuncs'
-    })
+    let hasReserved = fns.delete('getFuncs')
     if (hasReserved) {
         diag(`[${tag}] opt.funcs.getFuncs is ignored, getFuncs is a reserved name`, { fn: tag, reason: 'reservedName' }, undefined, 'warn')
     }
+
+
+    //funcs, 全部可用函數名稱, 依opt.funcs之次序, 其後不再改動(各token可用之函數另由getAllowedFuncs依token取得)
+    let funcs = Array.from(fns.keys())
 
 
     //report, 回報執行期失敗: 第1、2引數只含固定詞彙與錯誤之安全摘要(類別與代碼, 不含錯誤訊息與stack), 第3引數為遮蔽憑證後之錯誤; 永不拋錯, funLog之拋錯與回傳之rejection皆由getDiag忽略
@@ -390,7 +391,7 @@ function WComorMqttServer(opt) {
     }
 
 
-    //getAllowedFuncs, 依token取得該token可用之函數名稱, 只會resolve, 取不到者回null(原因只於伺服器端回報); 過濾結果只對該token有效, 傳入filterFuncs者為複本故其就地修改不影響共用之funcs
+    //getAllowedFuncs, 依token取得該token可用之函數名稱, 只會resolve, 取不到者(拋錯、reject、逾時、非陣列)回null而原因只交report; 過濾結果只對該token有效, 傳入filterFuncs者為複本故其就地修改不影響共用之funcs
     async function getAllowedFuncs(token) {
         if (fnFilter === null) {
             return funcs
@@ -406,10 +407,8 @@ function WComorMqttServer(opt) {
         }
         try {
 
-            //用lodash之filter, 不呼叫該陣列自身之方法(可能被改寫或移除)
-            return filter(r.msg, function(v) {
-                return funcs.includes(v)
-            })
+            //與開放之函數取交集, 次序與重複照其結果; 用lodash之filter, 不呼叫該陣列自身之方法(可能被改寫或移除)
+            return filter(r.msg, (v) => fns.has(v))
 
         }
         catch (err) {
@@ -566,7 +565,7 @@ function WComorMqttServer(opt) {
     function bindBroker() {
 
         //保留訊息之串流掛錯誤監聽: aedes以stream.pipe()取用(lib/handlers/subscribe.js)而不監聽來源之error, 讀取失敗即成uncaughtException使行程結束; 有監聽後該次訂閱之保留訊息中止送達, 訂閱本身照常, 錯誤交report回報
-        //本服務用aedes預設之記憶體持久化且拒收保留訊息, 現行運作下沒有保留訊息可讀, 本處為預防(更換持久化時仍成立). createRetainedStream一併處理(aedes 2.1.0只用Combi)
+        //本服務用aedes預設之記憶體持久化且拒收保留訊息, 現行運作下沒有保留訊息可讀, 本處為預防(更換持久化時仍成立). createRetainedStream一併處理(aedes 2.2.1只用Combi)
         for (let name of ['createRetainedStream', 'createRetainedStreamCombi']) {
             let create = aedes.persistence[name].bind(aedes.persistence)
             aedes.persistence[name] = function(...args) {
@@ -755,12 +754,12 @@ function WComorMqttServer(opt) {
         try {
 
             //check, 函數名稱須為非空字串, 且同時為opt.funcs之函數名稱與該token可用者
-            if (!(isestr(func) && funcs.includes(func) && allowed.includes(func) && isfun(optFuncs[func]))) {
+            if (!(isestr(func) && fns.has(func) && allowed.includes(func))) {
                 return packFail('can not find function')
             }
 
             //call func in opt.funcs
-            let output = await optFuncs[func](input)
+            let output = await Reflect.apply(fns.get(func), optFuncs, [input])
 
             //undefined無法經JSON傳輸, 轉為null使回覆必含output鍵; 其餘無法傳輸者由packReply改以序列化失敗回覆
             return { output: (output === undefined) ? null : output }
@@ -827,20 +826,26 @@ function WComorMqttServer(opt) {
         //guards, 各連線通過驗證前之收取量上限, 以交給aedes之連線為鍵
         let guards = new WeakMap()
 
-        //preConnect, CONNECT已收齊, 只接受MQTT 3.1與3.1.1(protocolVersion 3與4), 其餘版本於驗證前直接中斷連線(不回CONNACK): aedes 2.x另接受MQTT 5.0, 其發布被拒時回0x87而不中斷連線, 且有工作階段到期與遺囑延遲等機制, 本服務之通道授權未以MQTT 5.0定義, 故不開放(預設拒絕)
+        //preConnect, CONNECT已收齊, 其後由aedes依序檢查協定版本與遺囑主題, 皆通過者才呼叫authenticate
         function preConnect(client, packet, callback) {
-            let v = get(packet, 'protocolVersion')
-            if (v === 3 || v === 4) {
 
-                //驗證完成前不再讀取(通過後由aedes續讀): MQTT允許使用者端不等CONNACK即接著送訊息, 其後之資料不得計入通過驗證前之上限; aedes自身於開始驗證時才停讀, 收齊CONNECT至該時之間仍會讀入
-                client.pause()
-                guards.get(client.conn).hold()
+            //驗證完成前不再讀取(通過後由aedes續讀): MQTT允許使用者端不等CONNACK即接著送訊息, 其後之資料不得計入通過驗證前之上限; aedes自身於開始驗證時才停讀, 收齊CONNECT至該時之間仍會讀入
+            client.pause()
+            guards.get(client.conn).hold()
 
-                callback(null, true)
+            //只接受MQTT 3.1與3.1.1(protocolVersion 3與4): aedes 2.x另接受MQTT 5.0, 其發布被拒時回0x87而不中斷連線, 且有工作階段到期與遺囑延遲等機制, 本服務之通道授權未以MQTT 5.0定義, 故不開放(預設拒絕)
+            //其餘版本改為aedes不支援之6, 由aedes回CONNACK 1(不支援之協定版本)後中斷連線; 於此直接以錯誤回呼者不回CONNACK, 使用者端看不出原因
+            if (packet.protocolVersion !== 3 && packet.protocolVersion !== 4) {
+                packet.protocolVersion = 6
             }
-            else {
-                callback(new Error('unsupported protocol version'), false)
+
+            //不可能發布之遺囑(主題非字面通道或層數超過aedes之上限, 見authorizePublish)先移除, 連線照常驗證: 主題含'+'、'#'、為空或層數過多者, aedes於驗證前即中斷連線而不回CONNACK
+            let topic = get(packet, 'will.topic', '')
+            if (!isChannel(topic) || topic.split('/').length > client.broker.maxTopicLevels) {
+                packet.will = undefined
             }
+
+            callback(null, true)
         }
 
         //aedes, authenticate與三道授權於建立時給予, 不留待後續賦值之空窗

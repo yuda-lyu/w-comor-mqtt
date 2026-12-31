@@ -7,7 +7,7 @@ import { startServerLogged, watchUnhandled, withHooks, flush } from './tools/kit
 import { openRaw, connectRaw, openChannel, callRaw, encConnect, wsFrame, WS_BAD_FRAME } from './tools/rawMqtt.mjs'
 
 
-//spec(src/WComorMqttServer.mjs jsdoc; sgud/rule/rulebook.md R03與〈瀏覽器端port對一般HTTP請求之回應〉):
+//spec(src/WComorMqttServer.mjs jsdoc; sgud/rule/rulebook_server.md R03與〈瀏覽器端port對一般HTTP請求之回應〉):
 //  close()立即中斷全部連線(含尚未完成連線交握者)並關閉兩個port, 重複呼叫回同一個Promise; 開始關閉後才到之連線直接中斷; 其後才完成之驗證不產生未處理之rejection
 //  中斷作用於底層之TCP連線: 送出不合規之WebSocket框而不配合關閉之對端, 於close()、broker自行結束該連線、驗證結束(逾時、不通過、通過)時皆立即中斷, 不等待對端
 //  瀏覽器端port收到一般HTTP請求時不論路徑與方法皆回426 Upgrade Required並關閉該連線, 不收其本體, 方法為CONNECT者直接關閉連線而不回應; 升級請求不受影響

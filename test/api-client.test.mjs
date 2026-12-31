@@ -11,9 +11,9 @@ import { resetWarned, startServerLogged, startFakeBroker, startReceiver, runChil
 import { withNames, runNames, bindInChild } from './tools/bindHelper.mjs'
 
 
-//spec(src/WComorMqttClient.mjs jsdoc; sgud/rule/rulebook.md R13、R17與〈使用者端之錯誤〉〈名單綁定〉):
+//spec(src/WComorMqttClient.mjs jsdoc; sgud/rule/rulebook_client.md R13、R17與〈使用者端之錯誤〉〈名單綁定〉):
 //  opt.url給了而無效(含不是〔協定://主機〕之形式、協定不在所列七種、主機含會被下層截斷之字元與無法解析者)、或首次建立連線即拋錯者, 以固定訊息reject建構之Promise並停止: 不連線、不起計時器、不呼叫任何回呼; 前者亦不讀其餘之鍵
-//  opt.url之協定可用mqtt、mqtts、tcp、ssl、tls、ws、wss(不分大小寫), 皆連往所寫之主機; 其後之部分不限, 但去頭尾空白後任何一處含空白或控制字元者不收; 使用者名稱與密碼內之/、\、?、#須以百分比編碼, 未編碼者即為主機段之結束
+//  opt.url之協定可用mqtt、mqtts、tcp、ssl、tls、ws、wss(不分大小寫), 皆連往所寫之主機; 其後之部分不限, 但去頭尾空白後任何一處含空白、控制字元或看不見之格式字元者不收; 使用者名稱與密碼內之/、\、?、#須以百分比編碼, 未編碼者即為主機段之結束
 //  opt.url之主機為IPv6者, 各協定於Node.js與瀏覽器皆可連線
 //  對端以reject旗標回覆者以W_COMOR_REMOTE_ERROR失敗, 訊息為其err之文字, 無文字者為'unknown error'; name與code有給者分別為remoteName與remoteCode
 //  取得函數名稱清單失敗: opt.error每條連線恰收到一次, 連線不中斷, 建構之Promise不落定; 等待名單期間斷線者只有opt.close, 無opt.error
@@ -167,8 +167,8 @@ describe('api-client: opt.url之檢查', function() {
                 ...['http', 'https', 'HTTP', 'ftp', 'mqtt+unix', 'mqtts+unix', 'ws+unix', 'wss+unix', 'wx', 'wxs', 'wsx', 'ali', 'alis', 'mqttx', 'mqttss', 'xmqtt', 'mqt', 'tcps', 'xtcp', 'ssls', 'tlsv1', 'wsss', 'xws', 'w', 's', 'mqttws', 'mqtt-ws', 'mqtt.ws'].map((v) => `${v}://127.0.0.1:1/x`),
                 'mqtt+unix:///x/y', 'ws+unix:///x/y',
 
-                //去頭尾空白後任何一處含空白或控制字元: 各處各一
-                ...[' ', '\t', '\n', '\r', '\v', '\f', '\u00a0', '\u2028', '\u3000', '\ufeff', '\0', '\x01', '\x1f', '\x7f', '\x85', '\x9f'].flatMap((v) => [`mq${v}tt://srv:1`, `mqtt:/${v}/srv:1`, `mqtt://${v}srv:1`, `mqtt://s${v}rv:1`, `mqtt://srv${v}:1`, `mqtt://srv:${v}1`, `mqtt://srv:1${v}/`, `mqtt://u${v}:p@srv:1`, `ws://s${v}rv:1`, `ws://srv:1/a${v}b`, `ws://srv:1/?a${v}b`, `ws://srv:1/#a${v}b`, `ws://[::${v}1]:1`]),
+                //去頭尾空白後任何一處含空白、控制字元或格式字元: 各處各一
+                ...[' ', '\t', '\n', '\r', '\v', '\f', '\u00a0', '\u2028', '\u3000', '\ufeff', '\0', '\x01', '\x1f', '\x7f', '\x85', '\x9f', '\u200b', '\u00ad', '\u2060', '\u200d', '\u202e'].flatMap((v) => [`mq${v}tt://srv:1`, `mqtt:/${v}/srv:1`, `mqtt://${v}srv:1`, `mqtt://s${v}rv:1`, `mqtt://srv${v}:1`, `mqtt://srv:${v}1`, `mqtt://srv:1${v}/`, `mqtt://u${v}:p@srv:1`, `ws://s${v}rv:1`, `ws://srv:1/a${v}b`, `ws://srv:1/?a${v}b`, `ws://srv:1/#a${v}b`, `ws://[::${v}1]:1`]),
 
                 //帳密內未編碼之/、\、?、#: 其前者為主機段
                 ...['/', '\\', '?', '#'].flatMap((v) => [`mqtt://u:p${v}x@srv:1`, `ws://u:p${v}x@srv:1`]),
@@ -874,13 +874,13 @@ describe('api-client: 取得函數名稱清單失敗', function() {
 
     it('T23 重連後以該次之名單更新同一操作物件: 名單已無之名稱(頂層與巢狀)移除, 新增者與仍在者皆可呼叫', async function() {
         await withMockTimers(async function(tick) {
-            let allow = ['a1', 'a2', 'keep', 'g.x', 'h.x']
-            let fns = ['a1', 'a2', 'keep', 'g.x', 'g.y', 'h.x', 'added'].map((name) => [name, () => name])
+            let allow = ['a1', 'a2', 'keep', 'g.x', 'h.x', 'toString'] //toString: 物件所繼承之名稱, 移除與否須以自有鍵判定
+            let fns = ['a1', 'a2', 'keep', 'g.x', 'g.y', 'h.x', 'added', 'toString'].map((name) => [name, () => name])
             let r = await startServerLogged({ filterFuncs: () => allow, funcs: Object.fromEntries(fns) })
             let c = track({ url: `mqtt://127.0.0.1:${r.port}` })
             try {
                 let wo = await withTimeout(c.pm, 15000, 'funcs')
-                assert.deepEqual(Object.keys(wo).sort(), ['a1', 'a2', 'g', 'h', 'keep'])
+                assert.deepEqual(Object.keys(wo).sort(), ['a1', 'a2', 'g', 'h', 'keep', 'toString'])
                 assert.deepEqual(Object.keys(wo.g), ['x'])
 
                 allow = ['keep', 'g.y', 'added']
@@ -929,6 +929,8 @@ describe('api-client: 取得函數名稱清單失敗', function() {
         ['then不提供, then.x與a.then照常', ['then', 'then.x', 'a.then', 'ok'], [null, 'then.x', 'a.then', 'ok']],
         ['then之其他寫法亦不提供', ['["then"]', '[then]', 'then.x', 'ok'], [null, null, 'then.x', 'ok']],
         ['只有then', ['then'], [null]],
+        ['toJSON之各種寫法皆不提供, toJSON.x與a.toJSON照常', ['toJSON', '["toJSON"]', 'toJSON.x', 'a.toJSON'], [null, null, 'toJSON.x', 'a.toJSON']],
+        ['只有toJSON', ['toJSON'], [null]],
     ]
     for (let [title, names, runs] of nameRows) {
         it(`T23 同一名單之任意排列, 綁定結果相同(${title}): 略過者不影響其餘, opt.error 0次, 未呼叫者不執行`, async function() {
@@ -948,6 +950,16 @@ describe('api-client: 取得函數名稱清單失敗', function() {
             assert.equal(shapes.size, 1, [...shapes].join('\n')) //整個操作物件之形狀亦相同
         })
     }
+
+    it('T23 對操作物件執行JSON.stringify不送出呼叫, 伺服器端有名為toJSON之函數者亦同', async function() {
+        await withNames(async function(bind) {
+            await bind(['toJSON', 'a.b', 'ok'], async function({ wo, called }) {
+                assert.equal(JSON.stringify(wo), '{"a":{}}')
+                assert.equal(await withTimeout(wo.ok(), 5000, 'ok'), 'ok')
+                assert.deepEqual(called, ['ok'])
+            })
+        })
+    })
 
     it('T23 各層皆為一般物件(下層為數字者亦同), 其內容為一般屬性(可列舉、改寫、刪除), 只有名單所列之各處', async function() {
         await withNames(async function(bind) {

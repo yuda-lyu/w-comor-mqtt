@@ -7,7 +7,7 @@ import { TAG, startServerLogged, startFakeBroker, flush, withConsole } from './t
 import { openChannel, callRaw } from './tools/rawMqtt.mjs'
 
 
-//spec(src jsdoc; sgud/rule/rulebook.md 〈輸入與結果之傳輸〉〈保留名稱〉〈opt.funcs〉〈使用者端之錯誤〉):
+//spec(src jsdoc; sgud/rule/rulebook_access.md與rulebook_client.md 〈輸入與結果之傳輸〉〈保留名稱〉〈opt.funcs〉〈使用者端之錯誤〉):
 //  結果與輸入之判定與送出為同一次序列化; 結果序列化後消失者以'can not serialize output'失敗, 輸入序列化後消失者以W_COMOR_INVALID_INPUT拒絕而不送出, undefined以null傳輸
 //  識別碼相符而沒有output亦沒有reject之回覆, 該次呼叫以'invalid reply'失敗; 自己之請求(帶func)之回送不處理
 //  getFuncs為保留名稱, 不列入名單並於啟動時提示一次; opt.funcs讀不到者拒絕; filterFuncs之結果只取其元素, 不呼叫該陣列自身之方法
@@ -360,19 +360,17 @@ describe('api-transfer: opt.funcs讀不到者拒絕', function() {
         }
     })
 
-    it('啟動後成員改為非函數者: 該函數以找不到函數失敗而不影響其他, 改回後可再呼叫; 名單維持啟動時所定', async function() {
+    it('啟動後成員改為非函數、刪除或換成其他函數者: 名單與所執行之函數皆維持啟動時所定', async function() {
         let funcs = { f: () => 'F', g: () => 'G' }
         await withServer({ funcs }, async function({ r, s, ch, wo }) {
-            for (let v of [5, undefined, null, { a: 1 }, 'f']) {
+            for (let v of [5, undefined, null, { a: 1 }, 'f', () => 'F2']) {
                 funcs.f = v
-                assert.deepEqual(await settled(wo.f()), { code: REMOTE, message: 'can not find function' }, String(v))
+                assert.deepEqual(await settled(wo.f()), { v: 'F' }, String(v))
                 assert.deepEqual(await settled(wo.g()), { v: 'G' })
             }
             delete funcs.f
-            assert.deepEqual(await settled(wo.f()), { code: REMOTE, message: 'can not find function' })
+            assert.deepEqual(await settled(wo.f()), { v: 'F' })
             assert.deepEqual((await callRaw(s, ch, { token: 'ok', func: 'getFuncs' })).output.funcs, ['f', 'g'])
-            funcs.f = () => 'F2'
-            assert.deepEqual(await settled(wo.f()), { v: 'F2' })
             assert.deepEqual(r.logs, [])
         })
     })

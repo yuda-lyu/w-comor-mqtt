@@ -4,7 +4,7 @@ import { TAG, startServerLogged, watchUnhandled, withMockTimers, flush } from '.
 import { openRaw, connectRaw, openChannel, callRaw, encConnect } from './tools/rawMqtt.mjs'
 
 
-//spec(src/WComorMqttServer.mjs jsdoc〈身份驗證〉〈執行期失敗之回報〉; sgud/rule/rulebook.md R06、R11、R15):
+//spec(src/WComorMqttServer.mjs jsdoc〈身份驗證〉〈執行期失敗之回報〉; sgud/rule/rulebook_access.md R06、R11、R15):
 //  authenticate之結果(直接回傳或Promise之resolve值)恰為true才通過, 其餘一律不通過, 連線時與每則請求以同一判定; 不通過之連線回CONNACK 5, 不通過之請求回固定訊息並帶reject旗標, 函數不執行
 //  逾opt.checkTimeoutMs視為不通過: 連線時不回CONNACK而直接中斷, 請求照不通過回覆; true與false以外者每次各回報一筆, 標籤可分辨三種情形
 //  filterFuncs拋錯、reject、逾時或結果非陣列時, 該次呼叫以固定訊息失敗且函數不執行, 原因只於伺服器端回報

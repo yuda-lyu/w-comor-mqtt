@@ -6,7 +6,7 @@ import { Aedes } from 'aedes'
 import { startServerFree, getFreePorts, withTimeout } from './tools/helper.mjs'
 
 
-//spec(src/WComorMqttServer.mjs jsdoc〈執行期失敗之回報〉, sgud/rule/rulebook.md R23):
+//spec(src/WComorMqttServer.mjs jsdoc〈執行期失敗之回報〉, sgud/rule/rulebook_server.md R23):
 //  訂閱時aedes讀取保留訊息失敗不使行程結束, 以opt.funLog回報(reason為'broker'), 訊息只含固定詞彙與錯誤之安全摘要; 正常紀錄照常讀出
 //可能使行程結束之案(修前即uncaughtException)在子行程(test/tools/retainedChild.mjs, 不掛uncaughtException處理器)內跑
 const CHILD = path.join(path.dirname(fileURLToPath(import.meta.url)), 'tools', 'retainedChild.mjs')

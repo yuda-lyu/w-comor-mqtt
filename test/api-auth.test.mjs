@@ -63,7 +63,7 @@ describe('api-auth: 使用者身份驗證與依token過濾函數', function() {
 //spec: opt.filterFuncs(token, funcs)為「使用token驗證使用者身份與過濾可用funcs」(src/WComorMqttServer.mjs jsdoc),
 //過濾結果只對該token有效, 不得影響其他token所見之函數, 亦不得影響其他token之函數呼叫
 //修前紅: execFunction於getFuncs時將filterFuncs之結果指派回伺服器共用之funcs變數, 先連線之低權限token會縮減所有後續使用者所見之函數清單,
-//亦使高權限token之函數呼叫被回報can not find(修前輸出記於sgud/exp/experience.md)
+//亦使高權限token之函數呼叫被回報can not find(修前輸出記於sgud/exp/experience_20261222.md)
 describe('api-auth: 依token過濾函數, 各token互不影響', function() {
 
     //guest只可用add, admin可用全部; 另以in-place修改傳入陣列之寫法, 驗證傳入之陣列不是伺服器共用之清單

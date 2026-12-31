@@ -3,7 +3,7 @@ import { startServerFree, startClient, closeClients, withTimeout, waitUntil, mak
 import { connectRaw, subscribeRaw, unsubscribeRaw, encPublish, encDisconnect } from './tools/rawMqtt.mjs'
 
 
-//spec(src/WComorMqttServer.mjs jsdoc〈通道授權〉, sgud/rule/rulebook.md R14):
+//spec(src/WComorMqttServer.mjs jsdoc〈通道授權〉, sgud/rule/rulebook_access.md R14):
 //  訂閱: 只准字面通道('topic|'開頭, 其後非空, 不含'+'與'#'); 其餘主題之SUBACK為失敗碼128, 連線不中斷, 核准者記入該連線自己之核准集合
 //  發布(含遺囑): 只准到該連線核准集合內之通道, 其餘被拒(aedes中斷該連線)
 //  送達: 以authorizeForward再檢查, 不在該連線核准集合內之通道不送(涵蓋混合訂閱封包與clean為false之殘留訂閱)
@@ -349,7 +349,7 @@ for (let transport of ['tcp', 'ws']) {
         it('發布到主題中段含"topic|"之非通道主題: 其請求內容不被當作請求執行(以字首判定, 非含有判定), 另一連線自己通道之請求照常執行一次', async function() {
             //spec: 處理請求須主題以'topic|'為字首; 主題中段含'topic|'者不是通道, 不得被當作請求執行
             //(本案只斷言函數未被執行, 不斷言連線被中斷; 發布到非通道主題先被authorizePublish擋下, 故單獨把字首判定改為含有判定在此為等價變異,
-            // 須與authorizePublish成對失效才可觀察, 見sgud/rule/rulebook.md R14)
+            // 須與authorizePublish成對失效才可觀察, 見sgud/rule/rulebook_access.md R14)
             let before = calls.count
             let n = 0
             for (let t of ['evil/topic|x', '$SYS/topic|x', 'a topic|x', 'xtopic|x']) {

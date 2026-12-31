@@ -5,7 +5,7 @@ import { TAG, watchUnhandled, withHooks, withConsole, flush } from './tools/kit.
 import { connectRaw, openChannel, callRaw, encPublish } from './tools/rawMqtt.mjs'
 
 
-//spec(src/WComorMqttServer.mjs jsdoc〈執行期失敗之回報〉; sgud/rule/rulebook.md R15):
+//spec(src/WComorMqttServer.mjs jsdoc〈執行期失敗之回報〉; sgud/rule/rulebook_access.md R15):
 //  執行期失敗交opt.funLog(msg, { fn, reason, errType, errCode }, err), 未給函數者用console.warn(msg, { fn, reason, errType, errCode }); opt.logDetail恰為true時console.warn之第2引數改為遮蔽憑證後之錯誤
 //  前二個引數只含固定詞彙與錯誤之類別及允許之代碼, 不含錯誤訊息; errCode只在代碼為允許之系統錯誤代碼時才有
 

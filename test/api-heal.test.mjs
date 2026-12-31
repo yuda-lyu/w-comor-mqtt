@@ -4,7 +4,7 @@ import { startServer, startClient, closeClients, createEventLog, withTimeout, wa
 import { startServerLogged, watchUnhandled, flush } from './tools/kit.mjs'
 
 
-//spec(src/WComorMqttServer.mjs與src/WComorMqttClient.mjs jsdoc; sgud/rule/rulebook.md R07、R11、R13):
+//spec(src/WComorMqttServer.mjs與src/WComorMqttClient.mjs jsdoc; sgud/rule/rulebook_client.md R07、R13, rulebook_access.md R11):
 //  離線後只由本套件每5秒重連一次, 不另由下層函式庫重連; 伺服器端檢查逾時而中斷者, 使用者端照常重連而恢復
 //  驗證不通過與找不到函數: 該次呼叫以W_COMOR_REMOTE_ERROR失敗; 函數自己resolve含err之資料者仍為resolve
 //本檔之重連以真實時間驗(下層之重連計時器約1秒, 與本套件之5秒並存時才看得出), 兩個port同時進行

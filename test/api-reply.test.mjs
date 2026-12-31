@@ -3,7 +3,7 @@ import { startServerLogged } from './tools/kit.mjs'
 import { openChannel, callRaw, encPublish } from './tools/rawMqtt.mjs'
 
 
-//spec(src/WComorMqttServer.mjs jsdoc; sgud/rule/rulebook.md R11、R16):
+//spec(src/WComorMqttServer.mjs jsdoc; sgud/rule/rulebook_access.md R11、R16):
 //  非物件者與無法解析之訊息不處理亦不回覆, 其餘每則請求皆有回覆
 //  回覆只含_id、output與reject, 不含請求之token、func、input與其他鍵; 函數正常完成者無reject, 其餘情形reject一律為true
 //  回覆無法序列化者改回固定訊息, 連_id亦無法序列化者不帶_id而仍回覆

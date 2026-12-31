@@ -307,19 +307,61 @@ await srv.close()
 
 - 要表達驗證不通過請回`false`;`opt.authenticate`拋錯與reject代表檢查本身失敗,同樣不通過並會留紀錄(交`opt.funLog`,未給則`console.warn`)
 - `new WComorMqttServer(opt)`回傳之Promise須`await`或`.catch`:選項無效或啟動失敗(如埠被占用)時reject,未接住者成為未處理之rejection而使行程結束
-- 使用端之`opt.url`內之使用者名稱與密碼不使用,身分請用`opt.token`,兩者內之`/`、`\`、`?`、`#`須以百分比編碼(未編碼者即為主機段之結束);頭尾空白會先去除,其餘任何一處不可含空白或控制字元
-- 輸入與函數之結果以JSON傳輸:`undefined`(含未給輸入者)以`null`傳輸;函數、類別、`Symbol`與`toJSON`回傳`undefined`者無法傳輸,`BigInt`與循環參照亦同.輸入無法傳輸者不送出,該次呼叫以`W_COMOR_INVALID_INPUT`失敗;結果無法傳輸者以`W_COMOR_REMOTE_ERROR`失敗,訊息為`can not serialize output`
+- 使用端之`opt.url`內之使用者名稱與密碼不使用,身分請用`opt.token`,兩者內之`/`、`\`、`?`、`#`須以百分比編碼(未編碼者即為主機段之結束);頭尾空白會先去除,其餘任何一處不可含空白、控制字元或格式字元(如零寬空格)
+- 使用端於`opt.open`內即可呼叫先前取得之函數,重連後亦同:連線後至本套件之通道訂閱完成前之呼叫先留置,完成後依序送出.重連後取得函數名單失敗者,先前取得之函數仍可呼叫,能否執行由伺服端依該次之token判定
+- 使用端接收單則訊息之上限:於Node.js以`ws://`、`wss://`連線者為100 MiB(下層`ws`之預設,本套件不提供設定),超過者該連線中斷;以其他協定連線者與瀏覽器內,本套件不設上限
+- 輸入與結果之傳輸見〈輸入與結果之傳輸〉
+- 函數名單與各函數於建立伺服端時取一次,其後增加、刪除或改寫`opt.funcs`之成員者,不影響已建立之伺服端;要更換請關閉後重新建立
 - 自寫伺服端者:回覆須帶與請求相同之`_id`,正常完成者帶`output`,沒有完成者另帶`reject: true`,兩者皆無者該次呼叫以`invalid reply`失敗;對函數名稱`getFuncs`之回覆,其`output`須為`{ sys: 'sys', funcs: 名稱陣列 }`,其他形狀視為取得名單失敗
-- `opt.debug: true`時,給了而無效因而改用預設之選項各警告一次;`debug`、`funLog`、`logDetail`三者本身無效者除外
+- `opt.debug: true`時,給了而無效因而改用預設之選項,每個行程對同一選項各警告一次;`debug`、`funLog`、`logDetail`三者本身無效者除外
 - 使用端之連線被拒絕而不再重連(伺服端不接受該連線,如驗證不通過;或`opt.token`逾65535位元組)且尚未取得函數名單者,建構之Promise以`err.code`為`W_COMOR_DISCONNECTED`失敗,故須接住reject;要再連線者請另行建立.其餘之中斷每5秒重連一次,Promise待取得名單才完成
 - 取得函數名單失敗(連上後驗證不通過、`opt.filterFuncs`失敗、回覆不是名單)而連線仍在者,建構之Promise不落定;失敗之原因只經`opt.error`通知.沒有可用之`opt.error`(未給或非函數)者,於`opt.debug: true`時警告一次(每個行程一次,不含原因);未給`opt.error`又未開`opt.debug`者看不出原因.連線失敗之原因同樣只經`opt.error`通知:尚未取得函數名單者依前述警告,已取得者之重連失敗不警告
 - 部署:本套件不限制單一來源之連線數,請於伺服端之前(反向代理、防火牆)限制
 
+### 輸入與結果之傳輸
+- 輸入與結果皆依`JSON.stringify`之規則以JSON傳輸,下列之值於收到時與給出時不同:
+
+| 給出之值 | 收到之值 |
+| --- | --- |
+| 物件內為`undefined`、函數、類別或`Symbol`之成員 | 沒有該鍵 |
+| 陣列內之`undefined`、函數、類別或`Symbol` | `null` |
+| `NaN`、`Infinity`、`-Infinity` | `null` |
+| `-0` | `0` |
+| `Date` | ISO 8601格式之字串;無效之日期為`null` |
+| `Map`、`Set`、`RegExp`、`Error` | `{}`(內容與錯誤訊息皆不傳,請先轉為一般物件、陣列或字串) |
+| 有`toJSON`之物件 | 其`toJSON`之回傳值 |
+
+- 只有整個值無法表示者該次呼叫才失敗:值本身為函數、類別、`Symbol`或其`toJSON`回傳`undefined`,或任何一層有`BigInt`、循環參照、拋錯之`toJSON`
+- 整個值為`undefined`(含未給輸入者)以`null`傳輸
+- 輸入無法傳輸者不送出,該次呼叫以`W_COMOR_INVALID_INPUT`失敗;結果無法傳輸者以`W_COMOR_REMOTE_ERROR`失敗,訊息為`can not serialize output`
+
 ## 已知限制
 - `getFuncs`為保留名稱(使用端以此取得函數名單):`opt.funcs`內有此名稱之函數時不列入名單,啟動時提示一次,其餘函數照常
-- 伺服端函數之頂層名稱不可用`then`:使用端略過該名稱而無法呼叫(操作物件由Promise交出,含名為`then`之函數者會被當成Promise);`then.x`與`a.then`可用
+- 函數名稱勿取為`then`或`toJSON`(含`["then"]`等同一路徑之寫法),使用端略過這兩個名稱而無法呼叫:使用端之操作物件由Promise交出,含名為`then`之函數者會被當成Promise;含名為`toJSON`之函數者,以`JSON.stringify`處理該物件即送出一次呼叫.`then.x`、`a.then`、`a.toJSON`可用
+- 自寫之MQTT用戶端:收到CONNACK之前所送之封包由伺服端先留置,驗證通過後依序處理,至多42則,超過者該連線中斷而不回CONNACK;以`clean: false`連線者,未完成之QoS 2訊息於重連後仍計入上限(1000則),達上限後之下一則使該連線中斷,請完成其交握或以`clean: true`連線.本套件之使用端不受此二者影響
 - 函數名稱以路徑解讀(同`lodash`之`toPath`):`a.b`與`a["b"]`指同一處,使用端只提供其一;各層皆為一般物件,`a.0`之`a`亦不是陣列
 - 一個函數名稱可為另一名稱之前段(如`user`與`user.group`),使用端兩者皆可呼叫,與`opt.funcs`內之次序無關.下列名稱略過而無法呼叫,其餘照常可用:下層名稱與函數本身之屬性同名者(如有`user`時之`user.name`、`user.length`),以及任一段為`constructor`、`prototype`或`__proto__`者
+
+## Upgrade notes: aedes 2.2, calls after a reconnect, names and addresses (after 1.1.80)
+
+### Breaking changes
+
+| Item | Now | What to do |
+| --- | --- | --- |
+| Members of `opt.funcs` that are added, removed or replaced after the server was created (server) | They have no effect on that server: the list and the functions are taken once | Close the server and create a new one |
+| A function named `toJSON` (client) | The name is skipped, like `then`, and the other functions can be used. `a.toJSON` can be used | Give the function another name |
+| `opt.url` with a format character inside it, such as a zero width space (client) | The Promise rejects with `Error('invalid opt.url: can not create a connection')` and nothing is connected | Remove it, or percent-encode it |
+| Functions that were received before a reconnect, when the list can not be obtained after it (client) | They can still be called. The server decides for each call whether the token may use the function | Read the reason from `opt.error` and from the rejection of the call |
+| A CONNECT with a protocol level other than MQTT 3.1 or 3.1.1, for example MQTT 5.0 (server) | CONNACK return code `1` (unacceptable protocol version), then the connection is closed. `authenticate` is not called | Hand-written MQTT clients: connect with MQTT 3.1.1 |
+| A connection with `clean: false` that has 1000 unfinished QoS 2 messages (server) | They still count after a reconnect, and the next QoS 2 message closes the connection | Hand-written MQTT clients: finish the QoS 2 handshake, or connect with `clean: true`, as the client of this package does |
+
+### New
+
+* The functions can be called inside `opt.open`, also after a reconnect. A call made before the channel is subscribed waits for it and is then sent, in order.
+
+### Fixes
+
+* The server keeps working when an upgrade request to `opt.portWeb` is dropped half way. `aedes` (2.2.1 or later) and `ws` (7.5.16 or later) are dependencies of this package, so updating it also updates them. After the update, check with `npm ls aedes ws` that no older version is used by this package, and restart the service.
 
 ## Upgrade notes: a refused connection rejects (after 1.1.78)
 
@@ -424,13 +466,13 @@ Unchanged: errors with a string `message` and `name` and a finite number or non-
 
 ## Upgrade notes: aedes 2.1
 
-The broker is built on `aedes` 2.1.x. It fixes the advisories GHSA-7rcr-g932-x8pv (a single connection could register any number of subscription filters), GHSA-mc7q-4fqm-xcc7 (a refused subscription could still receive QoS 1 messages), GHSA-c2x5-2w4r-hm72 (UNSUBSCRIBE amplification of `$SYS` messages) and GHSA-pxv9-wgpm-p888 (CPU exhaustion by fragmented packets, fixed by `mqtt-packet` 10).
+The broker is built on `aedes` 2.x (2.2.1 or later in versions after 1.1.80). `aedes` 2.1 fixes the advisories GHSA-7rcr-g932-x8pv (a single connection could register any number of subscription filters), GHSA-mc7q-4fqm-xcc7 (a refused subscription could still receive QoS 1 messages), GHSA-c2x5-2w4r-hm72 (UNSUBSCRIBE amplification of `$SYS` messages) and GHSA-pxv9-wgpm-p888 (CPU exhaustion by fragmented packets, fixed by `mqtt-packet` 10).
 
 * **Node.js >= 24** is required (`wsemi`); `package.json` declares `"node": ">=24"`.
 * **Subscriptions per connection are limited** (`opt.maxSubscriptions`, default `10`). `w-comor-mqtt-client` subscribes to one channel per connection, so the default does not affect it; the limit matters only for hand-written MQTT clients of this server. When a connection is at the limit, each further filter gets the failure code `128` in the SUBACK: the connection stays open, the filter is not granted, and publishing to that channel is refused. Subscribing again to a filter that is already subscribed takes no extra slot, `UNSUBSCRIBE` frees a slot, and filters refused by authorization do not count. Inside one packet the limit is applied before authorization, in packet order, so a filter that authorization then refuses still takes one of the free slots while that packet is counted and can push a later filter of the same packet over the limit (that one gets `128` as well); the refused filter is not kept as a subscription, so it takes no slot in later packets. A value that is not a positive integer (strings of digits are accepted, `0` is not) is replaced by the default; it does **not** mean unlimited.
-* **Protocol versions**: only MQTT 3.1 and 3.1.1 are accepted. `aedes` 2.x also speaks MQTT 5.0, where a refused publish keeps the connection open and sessions have expiry and will delay; the channel authorization of this server is defined for 3.1.x, so a CONNECT with any other protocol level is closed without a CONNACK and `authenticate` is not called (before, such a client got CONNACK return code `1`).
+* **Protocol versions**: only MQTT 3.1 and 3.1.1 are accepted. `aedes` 2.x also speaks MQTT 5.0, where a refused publish keeps the connection open and sessions have expiry and will delay; the channel authorization of this server is defined for 3.1.x, so a CONNECT with any other protocol level gets CONNACK return code `1` and is closed, and `authenticate` is not called (versions up to 1.1.80 closed it without a CONNACK).
 * **Other limits**: the size of one message from a client is limited by `opt.maxMessageBytes` (versions after 1.1.77, see 〈Upgrade notes: access checks, limits and fixed replies (after 1.1.77)〉). Connections per source are not limited by this package, limit them in front of the server.
-* **`ws`**: the WebSocket port is served through `aedes-server-factory`, which depends on `ws` `^7.5.0`. `ws` 7.x up to 7.5.13 has the advisory GHSA-37g9-w4hg-h9qr (memory exhaustion through automatic pong replies). `7.5.14` and later fix it and are inside that range, so make sure your lockfile has one of them (`npm update ws`).
+* **`ws`**: the WebSocket port is served through `aedes-server-factory`, which depends on `ws` `^7.5.0`. `ws` 7.x up to 7.5.13 has the advisory GHSA-37g9-w4hg-h9qr (memory exhaustion through automatic pong replies). `7.5.14` and later fix it. Versions after 1.1.80 of this package list `ws` `^7.5.16` themselves; with an older version of this package make sure your lockfile has one of them (`npm update ws`).
 
 ## Upgrade notes: aedes 1.x and mqtt 5.16
 
@@ -493,7 +535,7 @@ await client.close() //stop reconnecting, end the connection, reject waiting cal
 |---|---|---|
 | Node.js version | `^20.19.0 \|\| >=22.12.0` | `>=24` |
 | A connection subscribes to more than `opt.maxSubscriptions` filters (default 10) | All granted | The extra filters get `128` in the SUBACK and are not granted; the connection stays open |
-| A CONNECT with a protocol level other than MQTT 3.1 or 3.1.1 (for example MQTT 5.0) | CONNACK return code `1` | The connection is closed without a CONNACK |
+| A CONNECT with a protocol level other than MQTT 3.1 or 3.1.1 (for example MQTT 5.0) | CONNACK return code `1` | The connection is closed without a CONNACK (versions after 1.1.80: CONNACK return code `1` first) |
 
 Each client talks to the server through its own channel (`topic|<random id>`, created by `w-comor-mqtt-client`). The broker now enforces that, and the server no longer trusts what a connection sends or what your injected functions return. The channel names and the `W_COMOR_*` codes are unchanged. In versions after 1.1.77 a reply holds only `_id`, `output` and, for a call that did not finish normally, `reject`: a client of the previous version can still call the new server and the new client can still call the previous server, but what a refused call does is decided by the server (see 〈Upgrade notes: access checks, limits and fixed replies (after 1.1.77)〉), so upgrade both together.
 
