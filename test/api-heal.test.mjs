@@ -52,7 +52,7 @@ describe('api-heal: 離線後之重連', function() {
         un.stop()
     })
 
-    it('T3 第一次驗證逾時、其後通過: 5秒重連後取得映射並可呼叫, open恰1次, 無錯誤通知', async function() {
+    it('T3 第一次驗證逾時、其後通過: 5秒重連後取得映射並可呼叫, open恰1次, 未獲接受之通知恰1次', async function() {
         await both(async function(ws) {
             let n = 0
             let r = await startServerLogged({
@@ -71,7 +71,7 @@ describe('api-heal: 離線後之重連', function() {
                 assert.equal(await withTimeout(wo.add({ p1: 1, p2: 2 }), 10000, 'add'), 3)
                 await quiet(1500)
                 assert.deepEqual([c.log.count('open'), c.log.count('close'), c.log.count('reconn')], [1, 1, 1])
-                assert.deepEqual(errsOf(c), [])
+                assert.deepEqual(errsOf(c).map((err) => String(err)), ['Error: connection is closed before it is accepted, will reconnect'])
                 assert.equal(r.live().length, 1)
                 assert.deepEqual(r.logs.map((v) => v.msg), ['[w-comor-mqtt WComorMqttServer] authenticate (timeout) failed'])
             }

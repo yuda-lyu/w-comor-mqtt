@@ -283,6 +283,7 @@ export const WS_BAD_FRAME = Buffer.from([0x82, 0x01, 0x10])
 /**
  * 開啟一條原始連線(不送CONNECT, 由呼叫端以send送出), ws為true時經WebSocket埠(先完成HTTP升級, 其後之send以WebSocket框包裝)
  * 回傳物件: send(Buffer)、sendRaw(Buffer, 不包WebSocket框)、packets(已解出之封包)、waitFor(判斷函數, ms)、closed(連線是否已結束)、closedPm、halfClose()、end()
+ * sock為底層之TCP連線, 供停止與恢復讀取(pause、resume)
  * halfClose()為本端送完已寫入之位元組後送出FIN(不中斷連線): 伺服器讀完全部位元組並處理後才會結束連線, closedPm之結算即「伺服器已處理完本端送出之位元組」之事件; end()則立即中斷連線
  * stay為true時本端不配合關閉: 收到WebSocket關閉框或FIN皆不結束本端連線(故closedPm不因伺服器端中斷而結算, 伺服器端是否已中斷須另於伺服器端觀察), 由呼叫端以end()結束; closeFramePm於收到WebSocket關閉框時結算
  */
@@ -459,6 +460,7 @@ export async function openRaw({ port, portWeb, ws = false, stay = false }) {
     }
 
     return {
+        sock,
         send,
         sendParts,
         sendRaw,

@@ -19,7 +19,7 @@
 ### R12 斷線時之呼叫
 
 - 規則:當前連線之 `client.connected` 為 false 時之呼叫立即 reject(`W_COMOR_DISCONNECTED`),不排隊、重連後不補送(已連上而通道尚未訂閱完成者另依 R42 留置);已送出而等待回覆時連線 `close`/`offline`,該連線之等待中呼叫以同 code reject;輸入無法傳輸者(無法序列化,或序列化後消失之函數、Symbol、`toJSON` 回傳 `undefined`)reject `W_COMOR_INVALID_INPUT` 而不送出,`undefined` 與未給者以 `null` 送出;輸入之 `toJSON` 或存取器可於序列化時呼叫 `close()`,故 `execFunction` 於序列化之後、判定序列化是否失敗之前再判一次 `closed`,以 `W_COMOR_CLOSED` reject 而不送出.以 `pendings` 記錄 `{ idc, reject }`,依連線代號 `idc` 只處理該連線之呼叫.
-- 盤點:Grep `W_COMOR_` 於 `src/WComorMqttClient.mjs` 之程式碼區 13 行(`genRemoteErr` 1、`execFunction` 內 7〔CLOSED×2、DISCONNECTED×3、INVALID_INPUT×2〕、`failPendings` 呼叫 3〔close 事件、offline 事件、`close()`〕、`connect` 內略過重複回報 1、連線被拒 1〔R36〕);Grep `failPendings\(` 4 處(定義 1、呼叫 3).
+- 盤點:Grep `W_COMOR_` 於 `src/WComorMqttClient.mjs` 之程式碼區 14 行(`genRemoteErr` 1、`execFunction` 內 7〔CLOSED×2、DISCONNECTED×3、INVALID_INPUT×2〕、`failPendings` 呼叫 3〔close 事件、offline 事件、`close()`〕、`connect` 內略過重複回報 1、連線被拒 1〔R36〕、未獲接受即中斷 1〔R47〕);Grep `failPendings\(` 4 處(定義 1、呼叫 3).
 - 判準:已套.
 - 測試:`api-disconnect`(2 案)、`api-reject`(輸入無法序列化)、`api-transfer`(輸入序列化後消失,函數執行 0 次)、`api-clientclose`(序列化途中關閉);變異 CM1、CM2、CM8 各自轉紅.
 
@@ -78,21 +78,28 @@
 
 ### R37 沒有可用之 `opt.error` 而取得名單失敗者之提示
 
-- 規則(四套件同一段):取得函數名單失敗一律經 `notifyNoFuncs(err)` 一處處理:已關閉者不做任何事;沒有可用之 `opt.error`(未給或給了而無效,即 `fError` 為 `null`)者先提示,再通知 `opt.error`.提示以 `rd.warn('error', 'a function to receive why the function list can not be obtained', 'none')` 輸出:只於 `opt.debug` 恰為 `true` 時輸出,每個行程一次(由 `rd.warn` 去除重複),訊息為固定詞彙,不含對端之文字、網址與 token.`opt.error` 給了而無效者,讀取選項時另有一則無效值之提示.未給 `opt.error` 又未開 `opt.debug` 者看不出原因.名單尚未取得時之連線失敗(連不上、握手或連線被拒)亦為取得名單失敗,同經此處;連線與取名單分開之套件(`w-comor-socketio`、`w-comor-mqtt`、`w-comor-websocket`)以同一份 `notifyError(err)` 依 `gotFuncs`(是否已取得過名單)判定:已取得者之重連失敗只通知 `opt.error`,不提示.只有中斷而沒有錯誤者不屬之,不提示.函數名、變數名、鍵與字樣四套件相同,修改須四者同改.
-- 盤點:Grep `notifyNoFuncs\(|notifyError\(|gotFuncs|fError === null` 於 Client 之程式碼區(`notifyNoFuncs(` 為定義 1、呼叫 2:名單失敗之 `.catch`、`notifyError` 內;`notifyError(` 為定義 1、呼叫 1:`error` 事件;`gotFuncs` 4 處:宣告、`notifyError` 內判定、首次取得名單處之判定與設定;`fError === null` 1 處).
+- 規則(四套件同一段):取得函數名單失敗一律經 `notifyNoFuncs(err)` 一處處理:已關閉者不做任何事;沒有可用之 `opt.error`(未給或給了而無效,即 `fError` 為 `null`)者先提示,再通知 `opt.error`.提示以 `rd.warn('error', 'a function to receive why the function list can not be obtained', 'none')` 輸出:只於 `opt.debug` 恰為 `true` 時輸出,每個行程一次(由 `rd.warn` 去除重複),訊息為固定詞彙,不含對端之文字、網址與 token.`opt.error` 給了而無效者,讀取選項時另有一則無效值之提示.未給 `opt.error` 又未開 `opt.debug` 者看不出原因.名單尚未取得時之連線失敗(連不上、握手或連線被拒)亦為取得名單失敗,同經此處;連線與取名單分開之套件(`w-comor-socketio`、`w-comor-mqtt`、`w-comor-websocket`)以同一份 `notifyError(err)` 依 `gotFuncs`(是否已取得過名單)判定:已取得者之重連失敗只通知 `opt.error`,不提示.只有中斷而沒有錯誤者不屬之,不提示(未獲接受即中斷者另依 R47 視為連線失敗).函數名、變數名、鍵與字樣四套件相同,修改須四者同改.
+- 盤點:Grep `notifyNoFuncs\(|notifyError\(|gotFuncs|fError === null` 於 Client 之程式碼區(`notifyNoFuncs(` 為定義 1、呼叫 2:名單失敗之 `.catch`、`notifyError` 內;`notifyError(` 為定義 1、呼叫 2:`error` 事件、未獲接受即中斷〔R47〕;`gotFuncs` 4 處:宣告、`notifyError` 內判定、首次取得名單處之判定與設定;`fError === null` 1 處).
 - 判準:已套.訂閱回覆通道失敗者無從取得名單,屬之.
 - 測試:`api-nofuncs`(`debug` 為真、假、未給 × `opt.error` 有效、未給、無效 × 失敗一次、多次;連線失敗之各種原因;名單已取得後之重連失敗、只有中斷者不提示).
 
 ### R42 操作物件之函數恆經當前之連線送出
 
-- 規則:`bindFuncs` 所用之 `genFunc(func)` 於呼叫當下取用 `execNow`(每次建立連線物件後即指向該連線之 `execFunction`),不綁定取得名單時之連線:重連後先前取得之函數(含已另存之參照)立即可用,於 `opt.open` 內呼叫亦成功,不待重新取得名單;該次取得名單失敗者亦同,能否執行由伺服器端判定(同 `w-comor-socketio`、`w-comor-websocket`;`w-comor-hapi` 之使用者端沒有 `opt.open`).已連上而通道尚未訂閱完成(`canSend` 為 `null`)之呼叫存入 `waits`,訂閱成功後依發出次序送出、各恰一次;訂閱不成者以 `W_COMOR_DISCONNECTED` 失敗而不送出,其間斷線或 `close()` 者依 R12 失敗而不送出.why:伺服器端只收發布到已核准通道之訊息,先送者會使連線被中斷(R14(2)).
+- 規則:`bindFuncs` 所用之 `genFunc(func)` 於呼叫當下取用 `execNow`(每次建立連線物件後即指向該連線之 `execFunction`),不綁定取得名單時之連線:重連後先前取得之函數(含已另存之參照)立即可用,於 `opt.open` 內呼叫亦成功,不待重新取得名單;該次取得名單失敗者亦同,能否執行由伺服器端判定(同 `w-comor-socketio`、`w-comor-websocket`;`w-comor-hapi` 之使用者端沒有 `opt.open`).已連上而通道尚未訂閱完成(`canSend` 為 `null`)之呼叫存入 `waits`,訂閱成功後依發出次序送出、各恰一次;訂閱不成者以 `W_COMOR_DISCONNECTED` 失敗而不送出,其間斷線或 `close()` 者依 R12 失敗而不送出:`send()` 送出前先判該呼叫是否仍在等待(`pendings.has(_id)`),訂閱成功之通知送達後、送出前已失敗者亦不送出.why:伺服器端只收發布到已核准通道之訊息,先送者會使連線被中斷(R14(2)).
 - 盤點:Grep `execNow` 於 Client 之程式碼區 3 處(宣告、`genFunc`、`NewConn`);Grep `settleChannel\(` 3 處(定義、訂閱成功、訂閱失敗);Grep `waits` 4 處(宣告、逐一處理、清空、存入).
 - 判準:已套.
-- 測試:`api-rebind`(TCP 與 WebSocket 各 T-REB-01～05).
+- 測試:`api-rebind`(TCP 與 WebSocket 各 T-REB-01～05,T-REB-06).
 
 ### R43 交給使用端之錯誤不含憑證,非 ASCII 之網址兩種環境相同
 
-- 規則:(1)`opt.error` 與各呼叫收到之錯誤不含 token 與網址所帶之憑證(查詢參數等),其訊息或代碼仍可辨識原因;mqtt 之連線錯誤本身只含主機與埠.經 WebSocket 而握手被拒者沒有 `code`,mqtt 不交出錯誤,只有 `opt.close`(〈已知限制〉10);(2)網址之路徑與查詢含非 ASCII 文字者,Node.js 與瀏覽器送出者相同(以 UTF-8 百分比編碼,`#` 之後不送出),由 `ws` 為之,本套件不另編碼.
+- 規則:(1)`opt.error` 與各呼叫收到之錯誤不含 token 與網址所帶之憑證(查詢參數等),其訊息或代碼仍可辨識原因;mqtt 之連線錯誤本身只含主機與埠.經 WebSocket 而握手被拒者沒有 `code`,mqtt 不交出錯誤,由本套件以固定訊息通知(R47);(2)網址之路徑與查詢含非 ASCII 文字者,Node.js 與瀏覽器送出者相同(以 UTF-8 百分比編碼,`#` 之後不送出),由 `ws` 為之,本套件不另編碼.
 - 盤點:Grep `notify\(fError|notifyError\(` 於 Client,交出者須為本套件所產生者(固定詞彙)或 mqtt 之錯誤;Grep `encodeURI` 於 `src/` 之程式碼區 0 處.
 - 判準:已套.
 - 測試:`api-client-error`(以 `leaks` 走訪錯誤之各層屬性,含不可列舉者)、`api-client` T23.
+
+### R47 未獲接受即中斷之連線須通知 `opt.error`
+
+- 規則(用語同 `w-comor-websocket`):連線離線時,該次連線未曾連上(`connect` 事件)亦未收到 mqtt 之錯誤者,為未獲接受即中斷(WebSocket 握手被反向代理拒絕、對端接受 TCP 連線後隨即關閉、伺服器端未回應即中斷〔含驗證逾時〕);於每一段連不上之期間以 `code` 為 `W_COMOR_DISCONNECTED`、訊息為 `connection is closed before it is accepted, will reconnect` 之 `Error` 經 `notifyError` 通知一次,先於該次之 `opt.close`,其後照常重連;連上後重新起算.已有其他通知者(連線被拒、驗證不通過)不另通知;連上後才中斷者不通知.why:mqtt 只交出帶 `code` 之串流錯誤,此類中斷只有 `close`.
+- 盤點:Grep `\bunaccepted\b` 於 Client 之程式碼區 4 處(宣告、連上時重設、判定、設定);Grep `\banswered\b` 4 處(宣告、連上、判定、收到錯誤).升 mqtt 時重核 `build/lib/client.js` 之 `streamErrorHandler`.
+- 判準:已套.
+- 測試:`api-client-error`(T-ERR-03～07)、`api-heal`(驗證逾時).

@@ -16,7 +16,8 @@ A websocket communicator in nodejs and browser. Mapping functions from nodejs to
 - 適用:呼叫失敗須依`err.code`分辨原因:伺服端未正常完成者(函數拒絕或拋錯、驗證不通過、無此函數或該token不可用、結果無法序列化)為`W_COMOR_REMOTE_ERROR`,再以`err.message`分辨;另有斷線、已關閉、輸入無法傳輸.四者皆為reject
 - 適用:要由程式停止伺服端(`close()`)與使用端(`client.close()`)
 - 不適用:同一伺服端上之使用端彼此不互信(例如不同權限之使用者共用):使用端只能訂閱與發布自己之通道,但通道之保密性取決於其隨機id,且通過`authenticate`之使用端皆可呼叫其可用之函數(見〈Breaking changes〉)
-- 不適用:由函數自行判斷呼叫者身分或其資料權限.函數只收到`input`,不知道呼叫者是誰;`input`內自報之身分不可當成授權依據;`opt.filterFuncs`限制的是「能呼叫哪些函數」,不是「能動哪些資料」
+- 適用:函數須得知呼叫者是誰:給`opt.getUserIdByToken`,函數之第2引數即為`{ userId }`.本項只回答「是誰」,能動哪些資料仍由各函數自行判定
+- 不適用:由本套件代為限制「能動哪些資料」.`opt.filterFuncs`限制的是「能呼叫哪些函數」;`input`內自報之身分不可當成授權依據,未給`opt.getUserIdByToken`者函數只收到`input`,不知道呼叫者是誰
 - 不適用:接既有之外部MQTT broker,或做一般之MQTT發佈與訂閱(本套件只做函數呼叫)
 - 不適用:大檔切片上傳與串流下載,請用`w-conver-hapi`
 - 不適用:使用端要接收伺服端廣播,請用`w-conver-ws`或`w-conver-socketio`
@@ -28,7 +29,7 @@ A websocket communicator in nodejs and browser. Mapping functions from nodejs to
 | 名稱 | 參數 | 說明 |
 | --- | --- | --- |
 | WComorMqttClient | opt, [opt.url], [opt.token], [opt.open], [opt.close], [opt.error], [opt.reconn], [opt.debug], [opt.funLog] | 建立MQTT使用者(Node.js與Browser)端物件 |
-| WComorMqttServer | [opt], [opt.port], [opt.portWeb], [opt.host], [opt.authenticate], [opt.filterFuncs], [opt.checkTimeoutMs], [opt.funcs], [opt.maxMessageBytes], [opt.maxSubscriptions], [opt.onClientChange], [opt.debug], [opt.funLog], [opt.logDetail] | 建立MQTT伺服器 |
+| WComorMqttServer | [opt], [opt.port], [opt.portWeb], [opt.host], [opt.authenticate], [opt.filterFuncs], [opt.checkTimeoutMs], [opt.getUserIdByToken], [opt.funcs], [opt.maxMessageBytes], [opt.maxNodes], [opt.maxSubscriptions], [opt.stallTimeoutMs], [opt.onClientChange], [opt.debug], [opt.funLog], [opt.logDetail] | 建立MQTT伺服器 |
 
 <!-- wpt:api:end -->
 
@@ -306,6 +307,9 @@ await srv.close()
 ```
 
 - 要表達驗證不通過請回`false`;`opt.authenticate`拋錯與reject代表檢查本身失敗,同樣不通過並會留紀錄(交`opt.funLog`,未給則`console.warn`)
+- 函數要得知呼叫者者給`opt.getUserIdByToken`(傳入token,回傳非空字串之userId或Promise),函數即以`(input, { userId })`執行,例如`getUserIdByToken: async (token) => userIds.get(token)`配`funcs: { myOrders: async (input, { userId }) => listOrders(userId) }`.每次呼叫於通過`opt.authenticate`與`opt.filterFuncs`之後各執行一次,結果不保留;取不到(其他值、拋錯、reject、逾`opt.checkTimeoutMs`)者函數不執行,該次呼叫以`can not identify user`失敗.本項只回答「是誰」,能動哪些資料仍由各函數自行判定
+- 使用端送來之單則訊息另有元素數上限`opt.maxNodes`(預設5000000;訊息文字中字串以外之`{`、`[`、`,`之個數):超過者函數不執行,該次呼叫以`too many elements in message`失敗,連線不中斷
+- 待送給使用端之資料連續`opt.stallTimeoutMs`毫秒(預設20000)沒有進度之連線會被伺服端中斷;有進度者不論送多久皆不中斷.使用端於5秒後重連,等待中之呼叫以`W_COMOR_DISCONNECTED`失敗.使用端之連線速度低於約每秒32 KB者,請加大此值
 - `new WComorMqttServer(opt)`回傳之Promise須`await`或`.catch`:選項無效或啟動失敗(如埠被占用)時reject,未接住者成為未處理之rejection而使行程結束
 - 使用端之`opt.url`內之使用者名稱與密碼不使用,身分請用`opt.token`,兩者內之`/`、`\`、`?`、`#`須以百分比編碼(未編碼者即為主機段之結束);頭尾空白會先去除,其餘任何一處不可含空白、控制字元或格式字元(如零寬空格)
 - 使用端於`opt.open`內即可呼叫先前取得之函數,重連後亦同:連線後至本套件之通道訂閱完成前之呼叫先留置,完成後依序送出.重連後取得函數名單失敗者,先前取得之函數仍可呼叫,能否執行由伺服端依該次之token判定
@@ -316,6 +320,7 @@ await srv.close()
 - `opt.debug: true`時,給了而無效因而改用預設之選項,每個行程對同一選項各警告一次;`debug`、`funLog`、`logDetail`三者本身無效者除外
 - 使用端之連線被拒絕而不再重連(伺服端不接受該連線,如驗證不通過;或`opt.token`逾65535位元組)且尚未取得函數名單者,建構之Promise以`err.code`為`W_COMOR_DISCONNECTED`失敗,故須接住reject;要再連線者請另行建立.其餘之中斷每5秒重連一次,Promise待取得名單才完成
 - 取得函數名單失敗(連上後驗證不通過、`opt.filterFuncs`失敗、回覆不是名單)而連線仍在者,建構之Promise不落定;失敗之原因只經`opt.error`通知.沒有可用之`opt.error`(未給或非函數)者,於`opt.debug: true`時警告一次(每個行程一次,不含原因);未給`opt.error`又未開`opt.debug`者看不出原因.連線失敗之原因同樣只經`opt.error`通知:尚未取得函數名單者依前述警告,已取得者之重連失敗不警告
+- 未獲接受即中斷之連線(WebSocket握手被反向代理拒絕、對端接受連線後隨即關閉、伺服端未回應即中斷〔如驗證逾時〕)於每一段連不上之期間,`opt.error`收到一次`err.code`為`W_COMOR_DISCONNECTED`、訊息為`connection is closed before it is accepted, will reconnect`之錯誤,其後照常每5秒重連;連上後重新起算
 - 部署:本套件不限制單一來源之連線數,請於伺服端之前(反向代理、防火牆)限制
 
 ### 輸入與結果之傳輸
@@ -341,6 +346,24 @@ await srv.close()
 - 自寫之MQTT用戶端:收到CONNACK之前所送之封包由伺服端先留置,驗證通過後依序處理,至多42則,超過者該連線中斷而不回CONNACK;以`clean: false`連線者,未完成之QoS 2訊息於重連後仍計入上限(1000則),達上限後之下一則使該連線中斷,請完成其交握或以`clean: true`連線.本套件之使用端不受此二者影響
 - 函數名稱以路徑解讀(同`lodash`之`toPath`):`a.b`與`a["b"]`指同一處,使用端只提供其一;各層皆為一般物件,`a.0`之`a`亦不是陣列
 - 一個函數名稱可為另一名稱之前段(如`user`與`user.group`),使用端兩者皆可呼叫,與`opt.funcs`內之次序無關.下列名稱略過而無法呼叫,其餘照常可用:下層名稱與函數本身之屬性同名者(如有`user`時之`user.name`、`user.length`),以及任一段為`constructor`、`prototype`或`__proto__`者
+
+## Upgrade notes: stalled connections, message elements, caller id (after 1.1.81)
+
+### Breaking changes
+
+| Item | Now | What to do |
+| --- | --- | --- |
+| A connection that has data waiting to be sent to the client, and no progress for `opt.stallTimeoutMs` milliseconds in a row (server) | The connection is closed. The default is 20000. A connection with progress is not closed, however long the sending takes. The client reconnects after 5 seconds, and its waiting calls reject with `W_COMOR_DISCONNECTED` | If clients use links slower than about 32 KB per second, set a larger `opt.stallTimeoutMs` (1 to 2147483647) |
+| A message from a client with more than `opt.maxNodes` elements, counted as the `{`, `[` and `,` outside strings (server) | The function is not run, and the call rejects with `W_COMOR_REMOTE_ERROR` and the message `too many elements in message`. The connection stays open. The default is 5000000 | Split the input, or set a larger `opt.maxNodes` |
+| A connection that is closed before it is accepted: a proxy refuses the WebSocket handshake, the other side closes right after accepting, or the server closes without an answer, for example because `opt.authenticate` timed out (client) | `opt.error` is called once for each period without a connection, with an `Error` whose `code` is `W_COMOR_DISCONNECTED` and whose message is `connection is closed before it is accepted, will reconnect`. The client keeps reconnecting every 5 seconds | If `opt.error` ends the program or creates a new client, let this message pass |
+
+### New
+
+* `opt.getUserIdByToken` (server): `(token) => userId`, may be async. When it is given, the functions of `opt.funcs` are called with `(input, { userId })`. When it does not give a non-empty string, the function is not run and the call rejects with `can not identify user`. It only tells who the caller is; each function still decides which data the caller may use. Without it nothing changes: the functions receive only `input`.
+
+### Fixes
+
+* A call that already failed while it was waiting for the channel to be subscribed is not sent afterwards (client).
 
 ## Upgrade notes: aedes 2.2, calls after a reconnect, names and addresses (after 1.1.80)
 
@@ -489,7 +512,6 @@ await srv.close() //disconnect all clients and release both ports, safe to call 
 
 * **`close()` is new**: before, there was no way to stop the server. After `close()` the same ports can be used by a new `WComorMqttServer`; connected clients reconnect by themselves.
 * **`onClientChange` now also fires when a client disconnects**: the previous version listened to a misspelled event name (`clientDisconnected`, the real one is `clientDisconnect`), so it was only called when a client connected and `clients` never shrank.
-* **Slow clients are dropped**: `aedes` 1.x sets `drainTimeout` to 60000 ms by default (0 before), so a client whose socket stays blocked for 60 seconds is disconnected, then reconnects automatically.
 * **`mqtt` 5.16**: `w-comor-mqtt-client` never read the CONNACK back into its options, so the `mqtt` 5.16 changes (CONNACK no longer rewrites the caller's options, a refused CONNACK always closes the socket) need no change in your code. A client whose token is refused by `authenticate` receives `opt.error` with `Connection refused: Not authorized` (code 5), and its Promise rejects with `W_COMOR_DISCONNECTED` (up to 1.1.78 it stayed pending). In a browser, load `mqtt` 5.x (the example above uses 5.18.0) instead of 3.x.
 
 ### Behavior changes of `w-comor-mqtt-server` and `w-comor-mqtt-client` calls

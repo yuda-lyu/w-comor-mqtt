@@ -2,24 +2,24 @@
 
 本檔記當前已開發功能之最新狀態(各功能做到哪裡、對應之規則帳本條目與測試檔、已知缺口與待辦、最近一次驗證或發布之版本),只記現況、不寫過程(過程見`sgud/exp/experience.md`).藍圖見`sgud/rule/rulebook.md`.
 
-## 版本(最近驗證:2027-01-01,Node.js v26.15.1)
+## 版本(最近驗證:2027-01-02,Node.js v26.15.1)
 
 | 項目 | 現況 |
 |---|---|
-| 套件版號 | 1.1.80(發布由使用者之流程執行);下列「晚於 1.1.77」「晚於 1.1.78」者已含於其中,「晚於 1.1.80」者為其後之改動 |
+| 套件版號 | 1.1.81(發布由使用者之流程執行);下列「晚於 1.1.77」「晚於 1.1.78」「晚於 1.1.80」者已含於其中,「晚於 1.1.81」者為其後之改動 |
 | engines | `node >=24`(wsemi 之需求;aedes 2.x 為 `>=22.19.0`) |
 | aedes | `^2.2.1`(安裝 2.2.1,附 `mqemitter` 7.2.0;最低版本見 R38) |
 | aedes-server-factory | `^0.2.1`(只使用 `aedes.handle`,與 aedes 2.x 相容,TCP 與 WebSocket 入口由 `api-roundtrip`、`api-authorize`、`api-limits` 實測;其 WebSocket 伺服器用 `ws` 7.5.x) |
 | ws | `^7.5.16`(安裝 7.5.16),`src` 不載入,列為本套件之依賴以定瀏覽器端 port 所用之下限(R38) |
 | mqtt | `^5.18.1`(安裝 5.18.1;其解析伺服端資料之 `mqtt-packet` 為 9.x) |
-| wsemi | `^1.9.135`(安裝 1.9.135;`getOptReader`、`cvErr`、`getDiag`、`pm2resolve`、`pmTimeout`、`isPlainObj`、`str2u8arr`、`haskey` 等取自此版) |
+| wsemi | `^1.9.137`(安裝 1.9.137;`getOptReader`、`cvErr`、`getDiag`、`pm2resolve`、`pmTimeout`、`isPlainObj`、`str2u8arr`、`haskey`、`j2o` 之 `maxNodes`、`rd.strictFun` 等取自此版) |
 | 建置 | `dist/` 為發布時自動產製,本輪未動 |
 
 ## 功能
 
 | 功能 | 現況 | 規則帳本 | 測試 |
 |---|---|---|---|
-| Server 啟動(`new WComorMqttServer(opt)` 回傳 Promise → `{ port, portWeb, close }`) | 完成;`Aedes.createBroker` + nodejs port(net)+ web port(aedes-server-factory ws);`opt` 本身未給(`undefined`、`null`)同 `{}` 取預設;`opt` 無效(給了而不可讀或非一般物件、`port`/`portWeb`/`host` 給了而無效、`authenticate`/`filterFuncs` 給了而非函數、`opt.funcs` 或其成員讀不到)以 Promise reject 拒絕,啟動失敗(如埠被占用)亦 reject 且回收已開之資源;晚於 1.1.77:`opt.funcs` 只收一般物件、`Object.create(null)` 與模組命名空間 | R01,R03,R16 | `api-roundtrip`,`api-lifecycle`,`api-optcheck`,`api-start` |
+| Server 啟動(`new WComorMqttServer(opt)` 回傳 Promise → `{ port, portWeb, close }`) | 完成;`Aedes.createBroker` + nodejs port(net)+ web port(aedes-server-factory ws);`opt` 本身未給(`undefined`、`null`)同 `{}` 取預設;`opt` 無效(給了而不可讀或非一般物件、`port`/`portWeb`/`host` 給了而無效、`authenticate`/`filterFuncs`/`getUserIdByToken` 給了而非函數、`opt.funcs` 或其成員讀不到)以 Promise reject 拒絕,啟動失敗(如埠被占用)亦 reject 且回收已開之資源;晚於 1.1.77:`opt.funcs` 只收一般物件、`Object.create(null)` 與模組命名空間 | R01,R03,R16 | `api-roundtrip`,`api-lifecycle`,`api-optcheck`,`api-start` |
 | 監聽位址(`opt.host`)與埠 0 | 完成(晚於 1.1.77);未給 `host` 者監聽全部介面;`port`、`portWeb` 給 0 者由系統配發,未給 `portWeb` 而 `port` 為 0 者亦同;回傳值與啟動輸出為實際之埠 | R30 | `api-start` |
 | Server 關閉(`close()`) | 完成;冪等(重入,含於 `onClientChange` 內,得同一個 Promise),立即中斷全部連線(晚於 1.1.77:含尚未完成連線交握與驗證未完成者;伺服器端自行決定之中斷一律作用於底層之 TCP 連線,不等待不配合關閉之對端,含驗證逾時與不通過)並關閉兩個 port,不等待未完成之驗證;關閉後函數才完成者不回覆,亦不回報發佈失敗 | R03,R33 | `api-lifecycle`,`api-disconnect`,`api-close`,`api-close-reentry` |
 | 函數映射往返(getFuncs → 映射 → 呼叫,含巢狀名稱、並行呼叫) | 完成;函數清單只含 `opt.funcs` 之自有且為函數之鍵;`func` 須為非空字串;`getFuncs` 為保留名稱,不列入清單並提示一次;清單與函數本體於建立時取一次,其後增刪改 `opt.funcs` 不影響已建立之服務(晚於 1.1.80) | R05,R16,R35,R40 | `api-roundtrip`,`api-optcheck`,`api-transfer`,`api-funcs` |
@@ -28,11 +28,15 @@
 | 通道授權(訂閱、發布、送達) | 完成;只准訂閱字面通道(`topic|` 字首、其後非空、不含 `+`/`#`),只准發布到該連線核准之通道,送達前再檢查;被拒之訂閱 SUBACK 128 且連線不中斷,被拒之發布(含遺囑、保留訊息一律拒絕)aedes 中斷該連線;核准集合以連線物件為鍵,連線結束即清除,取消訂閱(UNSUBSCRIBE)即撤銷該通道之核准 | R14 | `api-authorize`(TCP 與 WS) |
 | `onClientChange`(連線與斷線皆觸發) | 完成;拋錯或 reject 交 `opt.funLog`(未給則 `console.warn`),傳入之 `clients` 為複本 | R02,R15 | `api-roundtrip`,`api-lifecycle`,`api-failsafe` |
 | 失效安全(遠端輸入與注入函數之結果不使行程結束) | 完成;啟動後 server 之 `error`、aedes 之 `error`/`clientError`/`connectionError`、不合規之位元組、`funLog` 本身之失敗皆不使行程結束;回報為 `opt.funLog(訊息, { fn, reason, errType, errCode }, 錯誤)`,未給者以 `console.warn` 輸出前二者,`opt.logDetail` 恰為 `true` 時改輸出遮蔽憑證後之錯誤;`src/` 之 `console` 站點只剩 2 處 | R15 | `api-failsafe`,`api-diag`,`unit-consolesites` |
-| 回覆訊息 | 完成;失敗之回覆皆帶 `reject: true`(晚於 1.1.77:含驗證不通過與找不到函數),固定詞彙 `can not authenticate token`/`can not find function`/`can not filter functions`/`can not serialize output`,不含 token、函數名稱與原生錯誤文字;回覆只含 `_id`、`output` 與(失敗時)`reject`;輸出無法序列化或經 JSON 序列化會被省略(函數、Symbol、`toJSON` 回傳 undefined)者以 `can not serialize output` 回覆,函數只執行一次,結果只序列化一次;`_id` 無法再序列化者回不帶 `_id` 之固定回覆;非 JSON 之請求不回覆;函數拋出或拒絕之值經 wsemi `cvErr`,形狀 `{ err, name?, code? }`,憑證遮蔽、函數回 `[Function]`、不含 stack | R11,R16,R26 | `api-errreply`,`api-optcheck`,`api-reject`,`api-roundtrip`,`api-reply`,`api-transfer`,`unit-util` |
+| 回覆訊息 | 完成;失敗之回覆皆帶 `reject: true`(晚於 1.1.77:含驗證不通過與找不到函數),固定詞彙 `can not authenticate token`/`can not find function`/`can not filter functions`/`can not identify user`/`too many elements in message`/`can not serialize output`,不含 token、函數名稱與原生錯誤文字;回覆只含 `_id`、`output` 與(失敗時)`reject`;輸出無法序列化或經 JSON 序列化會被省略(函數、Symbol、`toJSON` 回傳 undefined)者以 `can not serialize output` 回覆,函數只執行一次,結果只序列化一次;`_id` 無法再序列化者回不帶 `_id` 之固定回覆;非 JSON 之請求不回覆;函數拋出或拒絕之值經 wsemi `cvErr`,形狀 `{ err, name?, code? }`,憑證遮蔽、函數回 `[Function]`、不含 stack | R11,R16,R26 | `api-errreply`,`api-optcheck`,`api-reject`,`api-roundtrip`,`api-reply`,`api-transfer`,`unit-util` |
 | 大小上限(`opt.maxMessageBytes`)與驗證前之收取量 | 完成(晚於 1.1.77);單則訊息預設上限 104857600 位元組,逾者中斷該連線;驗證完成前每個連線之收取量與分段次數另有上限,逾者中斷(含底層之 TCP 連線),通過後解除;伺服器之回覆不受此限 | R28,R33 | `api-size`,`api-limits` |
+| 單則訊息之元素數上限(`opt.maxNodes`) | 完成(晚於 1.1.81);預設 5000000,超過者函數不執行,該次呼叫以 `too many elements in message` 失敗,連線不中斷 | R46 | `api-nodes` |
+| 待送資料沒有進度之連線(`opt.stallTimeoutMs`) | 完成(晚於 1.1.81);連續 20000 毫秒(預設)沒有進度即中斷,有進度者不中斷;兩個 port 同一判定;`opt.debug` 時每個行程警告一次;關閉後無計時器 | R44 | `api-stall`,`unit-stallguard` |
+| 函數得知呼叫者(`opt.getUserIdByToken`) | 完成(晚於 1.1.81);給了者函數以 `(input, { userId })` 執行,取不到者以 `can not identify user` 失敗;未給者函數只收到 `input` | R45 | `api-caller` |
 | 瀏覽器端 port 收到一般 HTTP 請求 | 完成(晚於 1.1.77);任何路徑與方法皆回 426 `Upgrade Required` 並關閉該連線,不收其本體;`CONNECT` 不回應而直接關閉 | R29 | `api-close` |
 | 使用者端斷線重連(Node.js) | 完成;斷線 → `close` → 5 秒 → `reconn` → 重連 → 映射重綁;先前取得之函數恆經當前之連線送出,於 `opt.open` 內即可呼叫,重連後取得清單失敗者亦可(晚於 1.1.80);晚於 1.1.77:離線後只由本套件重連一次,不再另由 mqtt 自行重連;連線時被拒絕(CONNACK 回非 0,或 `opt.token` 逾長)者不重連,晚於 1.1.78:其時尚未取得名單者,建構之 Promise 以 `W_COMOR_DISCONNECTED` 失敗 | R07,R36,R42 | `api-restart`,`api-heal`,`api-nofuncs`,`api-rebind` |
 | 使用者端取得函數名稱清單失敗 | 完成(晚於 1.1.77);`opt.error` 每條連線恰收到一次(`W_COMOR_REMOTE_ERROR`),連線不中斷,建構之 Promise 不落定;等待清單期間斷線者只有 `opt.close` 通知,重連後重新取得;晚於 1.1.78:沒有可用之 `opt.error` 者(含尚未取得清單時之連線失敗),`debug` 為 `true` 時每個行程提示一次 | R13,R17,R37 | `api-client`,`api-nofuncs` |
+| 使用者端之連線未獲接受即中斷 | 完成(晚於 1.1.81);握手被拒、對端接受後隨即關閉、驗證逾時等,每一段連不上之期間以固定訊息通知 `opt.error` 一次,照常重連 | R47 | `api-client-error`,`api-heal` |
 | 使用者端綁定函數名稱 | 完成(晚於 1.1.77);名稱以路徑解讀,各層皆為一般物件(`a.0` 之 `a` 亦同),上層名稱與其下層(如 `user` 與 `user.group`)皆可呼叫,結果與清單之次序無關;與函數本身之屬性同名者(如 `user.name`)、任一段為 `constructor`、`prototype`、`__proto__` 者、路徑只有 `then` 或 `toJSON`(後者晚於 1.1.80)一段者、不是字串者(含包裝物件)略過而不留空的上層,其餘照綁,不通知 `opt.error` | R32 | `api-client` |
 | 被拒之呼叫 → 使用者端呼叫 reject | 完成;函數 reject 或拋錯、驗證不通過、找不到函數、過濾失敗皆為 `W_COMOR_REMOTE_ERROR`;函數自身之錯誤另帶 `remoteName`、`remoteCode`,不含 stack;無文字者訊息為 `unknown error`;不完整之回覆(無 `output` 亦無 `reject`)為 `invalid reply`;函數自己 resolve 含 `err` 之資料仍為 resolve | R11,R26,R31 | `api-reject`,`api-client`,`api-heal`,`api-transfer` |
 | 函數回傳 0/false/''/null/undefined | 完成;皆 resolve(undefined 轉 null);回覆以頂層 `output` 鍵辨識 | R11 | `api-reject` |
@@ -51,7 +55,7 @@
 
 ## 測試(`npm test`,mocha `--parallel`)
 
-全套(2027-01-01,Node 26.15.1,wsemi 1.9.134,aedes 2.2.1,mqtt 5.18.1):618 passing、0 failing,連跑 2 次;依賴升為 wsemi 1.9.135 後主控另跑一次相同;改動檔 eslint 0 問題.Node 26 之連線讀取停滯見 R25.
+全套(2027-01-02,Node 26.15.1,wsemi 1.9.137,aedes 2.2.1,mqtt 5.18.1):705 passing、0 failing;eslint `src`、`test` 0 問題.Node 26 之連線讀取停滯見 R25.
 埠一律為空埠(執行時向作業系統取得,見 R20),下表「埠」欄之「空埠」即此;寫死之數值見 R20 之刻意保留清單.
 
 | 檔 | 案數 | 埠 | 驗證之行為 |
@@ -84,42 +88,41 @@
 | `test/api-callback.test.mjs` | 11 | 空埠(由子行程取得) | 四個回呼(`error` 分取得名單失敗與連線被拒)拋錯後仍重連並可呼叫、例外浮現且為同一個物件;於回呼內關閉(含其後拋錯)者不再有回呼與重連 |
 | `test/api-transfer.test.mjs` | 32 | 空埠 | 輸入與結果之傳輸(序列化次數、無法傳輸者)、不完整之回覆、訂閱回覆通道失敗、保留名稱、讀不到之 `opt.funcs` 與啟動後改為非函數之成員、`filterFuncs` 結果之讀取 |
 | `test/api-close-reentry.test.mjs` | 12 | 空埠 | 兩端重入關閉得同一個 Promise 而動作恰一次、於 `onClientChange` 內關閉、於各通知前一刻關閉者不再通知、伺服器端待兩個 port 皆關閉與使用者端待連線結束後才完成 |
-| `test/api-splitpacket.test.mjs` | 6 | 空埠 | 封包分成多段到達(兩個 port)時連線與呼叫照常(R25) |
-| `test/api-heal.test.mjs` | 6 | 空埠(案內重用) | 驗證逾時後之恢復、同埠重開、離線後只重連一次、被拒之呼叫一律 reject |
+| `test/api-splitpacket.test.mjs` | 10 | 空埠 | 封包分成多段到達(兩個 port)時連線與呼叫照常(R25) |
+| `test/api-heal.test.mjs` | 6 | 空埠(案內重用) | 驗證逾時後之恢復與其通知(R47)、同埠重開、離線後只重連一次、被拒之呼叫一律 reject |
 | `test/api-connect.test.mjs` | 12 | 空埠 | 連線成立前收到之封包、不可能發布之遺囑、MQTT 5 之拒絕、`clean: false` 之未完成 QoS 2 訊息(R39) |
-| `test/api-rebind.test.mjs` | 10 | 空埠(案內重用) | 重連後於 `opt.open` 內呼叫既有函數、名單縮減與名單失敗後之既有函數(R42) |
+| `test/api-rebind.test.mjs` | 14 | 空埠(案內重用) | 重連後於 `opt.open` 內呼叫既有函數、名單縮減與名單失敗後之既有函數、送出前已失敗之呼叫不送出(R42) |
 | `test/api-floor.test.mjs` | 2 | 空埠(子行程取得) | 升級請求中途斷線而服務照常、下層套件之最低版本(R38) |
 | `test/api-funcs.test.mjs` | 6 | 空埠 | 函數名單與本體於建立時取一次、`this`、名單之次序與重複(R40) |
 | `test/api-json.test.mjs` | 10 | 空埠 | README 傳輸表各列作為輸入與結果、無法表示者、`__proto__` 鍵 |
-| `test/api-client-error.test.mjs` | 7 | 空埠 | `opt.error` 之錯誤不含憑證、握手被拒之通知、非 ASCII 之網址(R43) |
+| `test/api-client-error.test.mjs` | 16 | 空埠 | `opt.error` 之錯誤不含憑證、非 ASCII 之網址(R43)、連線未獲接受即中斷之通知(R47) |
+| `test/api-stall.test.mjs` | 25 | 空埠 | 待送資料沒有進度之連線(兩個 port):中斷與其後之重連、有進度者不中斷、大量資料未送完時其他連線之呼叫、各種離線方式後無殘留、`stallTimeoutMs` 之讀取、警告、關閉後之計時器(R44) |
+| `test/api-nodes.test.mjs` | 6 | 空埠 | `maxNodes` 之界線、讀取、超過者之回覆與判定次序(R46) |
+| `test/api-caller.test.mjs` | 8 | 空埠 | `getUserIdByToken` 之讀取、執行時點、結果與失敗(R45) |
+| `test/unit-stallguard.test.mjs` | 31 | — | `genStallGuard`:進度之判定、計時器之生滅、分塊送出與其次序、送出失敗、未確認位元組數之讀取(R44) |
 | `test/unit-deps.test.mjs` | 3 | — | `src` 之匯入與 `dependencies` 相符(R41) |
 | `test/unit-consolesites.test.mjs` | 18 | — | `console` 站點掃描器之自測(盲點寫法各有正例、含 CRLF)與兩個原始檔之站點數 |
 | `test/unit-helper.test.mjs` | 4 | — | 測試輔助 `waitUntil`:async 判定以結算之值為準(恆假即逾時、第 3 次為真才放行、拒絕即向外拋出)、同步判定維持原行為 |
 | `test/unit-util.test.mjs` | 8 | — | `packField`、`packReply`、`genClose` |
-| `test/tools/` | — | — | `helper.mjs`(事件記錄器、`waitUntil`、啟動輔助、`getFreePorts`/`startServerFree`、`closeClients`)、`protoAttack.mjs`、`rawMqtt.mjs`(原始 MQTT 編解碼;`halfClose()` 送 FIN 而不銷毀套接字,供「伺服器已處理完」之同步;`stay` 為本端不配合關閉)、`failChild.mjs`(失效安全之子行程場景)、`retainedChild.mjs`(保留訊息讀取失敗之子行程場景)、`willChild.mjs`(刪除舊遺囑失敗之子行程場景)、`scanConsole.mjs`(站點掃描器)、`kit.mjs`(記錄回報之啟動、模擬計時器、攔下伺服器端之 server 與 broker、假伺服器、只收取之伺服器、子行程之執行)、`nsFuncs.mjs`(以模組命名空間當 `opt.funcs` 之夾具)、`bindHelper.mjs`(名稱綁定案之假伺服器、逐一呼叫與子行程)、`browserChild.mjs`(以 mqtt 之瀏覽器建置檔與替身 WebSocket 建立使用者端之子行程)、`callbackChild.mjs`(回呼拋錯與回呼內關閉之子行程)、`upgradeAbortChild.mjs`(升級請求中途中斷之子行程)、`leak.mjs`(查物件內是否含指定字串) |
+| `test/tools/` | — | — | `helper.mjs`(事件記錄器、`waitUntil`、啟動輔助、`getFreePorts`/`startServerFree`、`closeClients`)、`protoAttack.mjs`、`rawMqtt.mjs`(原始 MQTT 編解碼;`halfClose()` 送 FIN 而不銷毀套接字,供「伺服器已處理完」之同步;`stay` 為本端不配合關閉)、`failChild.mjs`(失效安全之子行程場景)、`retainedChild.mjs`(保留訊息讀取失敗之子行程場景)、`willChild.mjs`(刪除舊遺囑失敗之子行程場景)、`scanConsole.mjs`(站點掃描器)、`kit.mjs`(記錄回報之啟動、模擬計時器、攔下伺服器端之 server 與 broker、假伺服器、只收取之伺服器、子行程之執行)、`nsFuncs.mjs`(以模組命名空間當 `opt.funcs` 之夾具)、`bindHelper.mjs`(名稱綁定案之假伺服器、逐一呼叫與子行程)、`browserChild.mjs`(以 mqtt 之瀏覽器建置檔與替身 WebSocket 建立使用者端之子行程)、`callbackChild.mjs`(回呼拋錯與回呼內關閉之子行程)、`upgradeAbortChild.mjs`(升級請求中途中斷之子行程)、`stallClock.mjs`(供待送資料檢查之測試控制時間)、`leak.mjs`(查物件內是否含指定字串) |
 
-### cm1884(2027-01-01)
+### 2027-01-02(晚於 1.1.81)
 
-- 範圍:下層最低版本(R38)、遺囑與 CONNACK 前之封包(R39)、`opt.funcs` 於建立時取一次(R40)、相依宣告之守門(R41)、重連後之函數恆經當前連線(R42)、錯誤不含憑證(R43).
-- 機械變異(本輪改動行,不抽樣):127 項,首輪被殺 104,補選測試檔重跑後轉被殺 18,等價 5(理由:canSend 之兩處比較、協定版本 6 與 7 同一支、沒有遺囑者之預設值二項、回呼之 null 與 undefined),未處置 0.
-
-變異驗證(2026-12-26,當日改動之行):191 項機械變異,轉紅 187、等價 4(未使用之預設值、關閉後不再讀取之計時器集合、強制結束時不使用之選項、`slice` 之起點),逾時 0;逐項改回 17 項皆轉紅.連線永久終止之落定(R36)與名單失敗之提示(R37)另以逐項改回 15 項驗證,皆轉紅.
-
-較早之變異驗證:各輪之紀錄見 `sgud/exp/experience.md`;2026-12-15 輪以主控之變異工具對兩個 src 檔跑自訂與機器變異,結果與處置見該輪回報.2026-12-17 輪對本輪改動列跑 31 個變異,殺 28、存活 3 皆為等價(`preConnect` 之 `callback` 引數與錯誤訊息字串).2026-12-24 第一輪之自訂變異涵蓋 R26～R32 各要點,存活者皆已補案或為等價(選項讀取器恆視 `debug`、`funLog` 為已宣告之鍵);機器變異未跑完(現況見本段末).2026-12-24 第二輪之自訂變異 22 項涵蓋 R31～R33 與所補各案,殺 21 項,存活 1 項為等價(關閉後才到之連線只中斷 `conn`:此時 `ws` 尚未解析任何框,底層必隨之結束);機器變異未跑.2026-12-24 第三輪之自訂變異 35 項涵蓋 R17、R31～R33 本輪所改各點(含整段改回),殺 34 項,存活 1 項為等價(WebSocket 之主機不是 IPv6 時亦給 `hostname`:給的就是同一個主機);機器變異未跑.2026-12-24 第四輪之自訂變異 51 項涵蓋 R31 之協定列舉、主機字元與 IPv6 網址(含整段改回與每個字元、每種協定各一項),全殺;機器變異未跑.2026-12-24 第五輪之自訂變異 26 項涵蓋 `readUrl` 各條件與重組,結果見 `sgud/exp/experience.md`.2026-12-24 第六輪之自訂變異 16 項涵蓋 R34 之五個站點、`callUser`、關閉後之判定、序列化途中關閉與含點號之名稱段(含逐站點改回),全殺;機器變異未跑.**2026-12-25 之機器變異尚未跑完**:對最近一次提交之改動行重列為 659 項(不抽樣,先前所跑者因其後測試改過而不沿用),已跑 77 項,殺 76 項,存活 1 項為等價(`isTimeout` 讀取拋錯時回 `undefined` 或 `false`,結果只用於條件),其中 1 項原存活而於 `api-client` 補案後轉紅(重連後移除名單已無之名稱);未跑 582 項,不得視為已驗.已跑者為伺服器端之驗證與過濾函數之呼叫、結果判定與回報,請求之權限判斷,CONNECT 之版本檢查與驗證結果之處置,關閉後才到之連線與關閉時之中斷,使用者端綁定所建立之屬性與序列化途中關閉之錯誤;未跑者以引數改為 `undefined` 之 258 項為最多,續跑時先跑關閉、清理、逾時與錯誤通報所餘者.
-
-晚於 1.1.77 之改動(2026-12-24):被拒之呼叫一律 reject、`authenticate` 只認 `true` 並有時限、單則訊息與驗證前收取量設上限、`opt.host` 與埠 0、`opt.url` 檢查(須為〔協定://主機〕,協定只收七種,主機只收英數、`-`、`_`、`.` 與 IPv6,以解析後之主機連線,其內之帳密不用)、名稱以路徑綁定而與次序無關、中斷作用於底層之 TCP 連線、回報改三個引數、使用端之回呼拋錯不再使重連停住;使用方須知之破壞性變更見 README〈Upgrade notes: access checks, limits and fixed replies (after 1.1.77)〉,規則見 R26～R35.
+- 範圍:待送資料沒有進度之連線(R44)、函數得知呼叫者(R45)、單則訊息之元素數上限(R46)、連線未獲接受之通知(R47)、已失敗之呼叫不送出(R42)、驗證前收取量之檢查只留計量(R25).
+- 測試:新增 `api-stall`、`unit-stallguard`、`api-nodes`、`api-caller`;改前之 `src` 跑本輪之測試檔得 37 紅.`api-stall`、`unit-stallguard`、`api-client-error` 連跑 20 次皆綠.
+- Linux(Node.js v24.24.0):`api-stall`、`unit-stallguard`、`api-client-error`、`api-splitpacket`、`api-nodes` 共 88 passing.macOS 未測.
+- 新舊互通:使用者端與伺服器端一新一舊,兩向皆可呼叫.
+- 機械變異(本輪改動行,不抽樣):`genStallGuard.mjs` 291 項、使用者端 14 項、伺服器端 164 項(依功能分區,各配最相關之測試檔);存活與逾時者逐項補案或證明等價,測試期間沒有對外連線.
 
 ## 已知缺口與待辦(範圍外,未修)
 
 2. **通道 id 之隨機性**:使用者端之 `genID` 決定通道之不可猜測性,未強化(範圍外).
-3. **連線數無上限**:單則訊息大小、每個連線之訂閱數與驗證前收取量皆有上限(R18、R28),惟單一來源之連線數與單則 JSON 之元素數未設限;前者於 README 部署說明載明由前端設備限制.
+3. **連線數無上限**:單則訊息大小、每個連線之訂閱數與驗證前收取量皆有上限(R18、R28),元素數亦有(R46),惟單一來源之連線數未設限,於 README 部署說明載明由前端設備限制.
 4. **函數之錯誤訊息會傳給使用者端**:函數拋出或拒絕之值經 wsemi `cvErr` 遮蔽憑證後傳送(不含 stack、不含函數原始碼),其餘文字由函數自行負責(README 已寫明).`cause` 一律不帶,錯誤物件與一般物件皆同.
 5. **`filterFuncs` 以 token 字串為單位**:每個請求都呼叫一次;函數昂貴者宜自行快取.
-6. (已於 2026-12-22 處理)README 之瀏覽器範例與 `web.html` 之 `mqtt` 已改為 5.18.0;日後升 `mqtt` 時此兩處須一併改.
+6. 升 `mqtt` 時,README 之瀏覽器範例與 `web.html` 所載之版號須一併改.
 7. `test/all.test.mjs` 為佔位案,待決定保留或移除.
 8. **遠端函數永不結算者無時限**:`opt.funcs` 之函數由使用者自行負責,該次呼叫在使用者端一直等待至完成、斷線或 `close()`(`authenticate`、`filterFuncs` 有時限,見 R27;`close()` 不受其影響).
 9. **使用者端取得函數名稱清單失敗而連線仍在時,建構之 Promise 維持未決**:失敗經 `opt.error` 通知(每條連線一次),重連後成功即落定,連線永久終止即失敗(R36);首次清單到達前即 `close()` 者不通知亦不落定(README 與 `api-clientclose` 已明定,維持).
 10. **`clean: false` 之持久工作階段仍可用**:aedes 2.x 只持久化核准之過濾式(還原時被拒者自持久化移除,`api-limits` 釘住),核准過之通道於該工作階段離線期間仍累積離線佇列(記憶體,本套件未設上限).未完成之 QoS 2 訊息於重連後仍計入 aedes 之上限(1000 則),已滿者再送即中斷(R39,已載於 README).是否禁止 `clean: false` 待裁示(範圍外).
 11. **連線之遺囑**(2026-12-20 本機實測;已載於 README 通道授權表與 JSDoc,裁示不改行為):clean session(MQTT 預設,本套件之使用者端亦然)之遺囑一律不發布——aedes 斷線時先移除訂閱,本套件撤銷核准後才發布遺囑;`clean: false` 之連線核准未撤銷,發往其已訂閱通道之遺囑仍會送達.後者是否一併不發布待裁示.不可能發布之遺囑(主題不是字面通道或層數過多)於連線時即移除,連線照常(R39).另(2026-12-21 起載於 README 與 JSDoc):不論工作階段型態,遺囑只在連線未經 DISCONNECT 封包而結束時才發布(斷線、保活逾時、協定錯誤),正常 DISCONNECT 不發布(aedes 2.2.1 之 `lib/client.js` 關閉連線處與 `lib/handlers/index.js` 處理 `disconnect` 處).
-13. (已於 2026-12-21 處理,見 R21)原列之 4 處固定延時(`api-failsafe` 兩處 300 毫秒、`api-optcheck` 一處 1.5 秒、`api-will-error` 一處 20 毫秒輪詢)皆已改為事件或條件同步;R21 之盤點式(`Grep -i "setTimeout|setInterval|\bsleep\b|\bdelay\b|timers/promises|Atomics\.wait"` 掃 `test/` 之 `*.mjs`)實跑命中 14 處、3 檔,皆為逾時守門、計時器之模擬與其還原、輪詢間隔、註解(刻意不套 0).
-14. (已於 2026-12-22 處理,見 R25)Node 26 上之連線讀取停滯.

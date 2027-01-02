@@ -38,11 +38,11 @@
 | 驗證逾時 | 不合規之框與 CONNECT 同時到達者否 | `cutClient` |
 | 驗證不通過 | 不合規之框與 CONNECT 同時到達者否 | 驗證結束時 `conn` 已被標為中斷者 `cutClient`,其餘由 aedes 回 CONNACK 5 後結束 |
 | aedes:未於時限內送來 CONNECT、keep-alive 逾時、同 id 接手 | 先收到不合規之框者否 | `cutClient` |
-| aedes:對端遲不收取資料而逾 `drainTimeout`(aedes 之預設 60 秒,本套件不改) | 先收到不合規之框者否 | `cutClient`(由 `clientDisconnect`;只以探測縮短時限實測,未設案) |
+| 待送之資料逾 `opt.stallTimeoutMs` 沒有進度(R44) | 先收到不合規之框者否 | `cutConn` |
 | aedes:封包過大、協定錯誤、協定版本不符、首個封包非 CONNECT、未授權之發布、DISCONNECT | 是:解析到封包時 `conn` 尚未標為已中斷;若其後才解析到緩衝內所餘之封包,以錯誤結束者仍發出上列兩事件而由 `cutClient` 中斷,DISCONNECT 則同下段由 `ws` 結束 | 不另處理 |
 
 - 不屬上表者:對端送出 WebSocket 關閉框或不合規之框後,由 `ws` 自己等對端關閉,至多 30 秒即結束;此非本套件之中斷決定,不改(等待期間 `close()` 與上表各站點仍立即中斷,驗證前之收取量仍計).
-- 盤點:Grep `cutConn\(` 之程式碼區 5 處(定義、`isOver`、`cutClient`、關閉後才到者、`close()`);Grep `cutClient` 之程式碼區 4 處(定義、`clientDisconnect`、`connectionError`、驗證結束時);Grep `\.destroy\(` 2 處(皆於 `cutConn` 內),其餘不得直接呼叫;Grep `client\.conn\.destroyed` 1 處(驗證結束時).
+- 盤點:Grep `cutConn\(` 之程式碼區 6 處(定義、`isOver`、`cutClient`、關閉後才到者、R44 之中斷、`close()`);Grep `cutClient` 之程式碼區 4 處(定義、`clientDisconnect`、`connectionError`、驗證結束時);Grep `\.destroy\(` 2 處(皆於 `cutConn` 內),其餘不得直接呼叫;Grep `client\.conn\.destroyed` 1 處(驗證結束時).
 - 判準:已套.
 - 測試:`api-close`(`close()` 於驗證前與驗證後各一、broker 自行結束之三種情形、CONNECT 與不合規之框於同一次寫入送達而其後驗證逾時、不通過、通過)、`api-size`(先送不合規之框再送逾上限之資料)、`api-failsafe`(`connectionError` 之 `client` 無值時不結束行程).
 
@@ -99,11 +99,11 @@
 
 ### R25 交給 aedes 之連線須能一次讀出緩衝之全部位元組
 
-- 規則:兩個 port 之連線皆經同一個 `handle(conn, socket, req)`(先 `readAll(conn, isOver)` 再 `aedes.handle`;`isOver` 為通過驗證前之計量,見 R28,讀到空之途中超過即停),不得把連線直接交給 `aedes.handle`.
-- why:Node 26 起 `Readable.read()` 與 `read(null)` 每次只回緩衝中第一個區塊,aedes 2.1.0 每次 `'readable'` 只讀一次(2.2.0 起自行讀到空,惟通過驗證前之計量仍須於 `conn.read` 之包裝內為之,故 `readAll` 保留);封包分成多則 WebSocket 訊息同時到達時,其餘部分留在緩衝而不再觸發讀取,連線停住(Node 端經 `ws://` 者 `connack timeout`).實測瀏覽器端與 TCP 不受影響,仍走同一入口以免日後分歧.
-- 盤點:Grep `aedes\.handle`(站點全集 1 處,於 `handle` 內);Grep `readAll\(`(定義 1 處、使用 1 處).
-- 測試:`api-splitpacket`(WebSocket 與 TCP 各 3 種段長);修前紅:WebSocket 3 案與 `api-roundtrip` 之 web port 案.
-- 移除條件:計量(R28(2))改以他法為之,且本規則與 R28 之測試於移除 `readAll` 後仍綠.
+- 規則:緩衝內之各區塊由 aedes(2.2.0 起)自行讀到空,本套件不另合併;兩個 port 之連線皆經同一個 `handle(conn, socket, req)`,先掛上通過驗證前之逐塊計量(`guardPreAuth`,R28)與進度檢查(R44)再 `aedes.handle`,不得把連線直接交給 `aedes.handle`.
+- why:Node 26 起 `Readable.read()` 與 `read(null)` 每次只回緩衝中第一個區塊,aedes 2.1.0 每次 `'readable'` 只讀一次,2.2.0 起自行讀到空(下限見 R38);一次只取第一個區塊者,封包分成多則 WebSocket 訊息同時到達時,其餘部分留在緩衝而不再觸發讀取,連線停住(Node 端經 `ws://` 者 `connack timeout`).實測瀏覽器端與 TCP 不受影響,仍走同一入口以免日後分歧.
+- 盤點:Grep `aedes\.handle`(站點全集 1 處,於 `handle` 內);Grep `conn\.read` 於 Server 3 處(皆於 `guardPreAuth`:取用、逐塊計量、解除).
+- 判準:已套(由 aedes 為之).
+- 測試:`api-splitpacket`(WebSocket 與 TCP:同時到達者各 3 種段長,CONNECT 分 3、8 塊先後到達者各一案);升 aedes 時重跑.
 
 ### R38 下層傳輸套件之最低版本
 
@@ -118,3 +118,18 @@
 - 盤點:Grep `packet\.will` 於 Server 1 處;Grep `maxTopicLevels` 1 處;Grep `clean` 於 Client 之程式碼區 0 處(沿用 mqtt 之預設 `true`);升 aedes 時重核 `lib/client.js` 之 `queueLimit` 與 `lib/handlers/connect.js` 檢查協定版本、遺囑主題之次序.
 - 判準:已套.
 - 測試:`api-connect`(TCP 與 WebSocket 各 T-CONN-01～06)、`api-authorize`(遺囑之授權).
+
+### R44 待送之資料沒有進度之連線須中斷
+
+- 規則:(1)待送給使用者端之資料連續 `opt.stallTimeoutMs` 毫秒(預設 20000,1～2147483647 之整數,未給或給了而無效者取預設,沒有「不檢查」之值)沒有任何進度之連線即中斷(`cutConn`,含底層,R33);有進度者不論送多久皆不中斷.時限自最後一次進度起計,於其後一個檢查間隔(時限之五分之一,至多 1 秒)內中斷;(2)進度由 `genStallGuard` 判定,兩個 port 皆作用於底層之 TCP 連線:每次只交一塊(至多 65535 位元組)給 `net.Socket`,送完才交下一塊,送完一塊即為有進度;Linux 另以 `/proc/net/tcp`、`/proc/net/tcp6` 所載對端尚未確認之位元組數是否改變判定(一塊可等數十秒),讀不到者只用前者.不用 Node.js 之私有屬性;`bytesWritten` 含尚未送出者,不可用;(3)資料之內容與次序不變;尚未送完者不逾一塊時,其後一次交來之資料不論多少皆先收下(`write()` 之回呼與 `drain` 於收下時發出),否則待不逾一塊才收下,不得改為全部送完才發出(由 `api-stall` T-STALL-06、`unit-stallguard` T-STALL-U08、U10 釘住);(4)aedes 之 `drainTimeout` 給 0(關閉):其自第一次未排空起計到全部排空,不看進度,會中斷仍在收取者;(5)檢查用之計時器全部連線共用一個,只在有資料等待送出時存在、不使行程無法結束,`close()` 後為 0 個;(6)中斷時於 `opt.debug` 為 `true` 者以固定訊息警告,每個行程一次(`reason` 為 `'stallTimeoutMs'`),不含使用者端之識別碼、主題與內容.
+- 預設值之依據(2027-01-02 於 Windows 與 Linux 實測):收取速度每秒 32 KB 以上者,單則 1 KB、100 KB、10 MB 於時限 15 秒與 20 秒皆不被中斷,10 秒者於 Linux 有被中斷者;每秒 16 KB 以下者於 20 秒可能被中斷.
+- 盤點:Grep `stall\.` 於 Server 之程式碼區 2 處(`handle` 內之 `watch`,先於 `aedes.handle`;`close()` 末之 `stop`);Grep `drainTimeout` 1 處;Grep `stallWarned` 3 處;Grep `bytesWritten|_handle|writeQueueSize` 於 `src/` 之程式碼區 0 處.`src/util/genStallGuard.mjs` 與 w-pubsub 之同名檔為同一份,修改須兩者同改.
+- 判準:已套(兩個 port).
+- 測試:`api-stall`(TCP 與 WebSocket 各 T-STALL-01～06,選項、計時器與警告 T-STALL-11～16)、`unit-stallguard`(T-STALL-U01～U14).改動 `genStallGuard` 者另於 Linux 跑此二檔(未確認位元組數只有該平台有,系統緩衝之大小亦不同).
+
+### R46 訊息之元素數上限
+
+- 規則(四套件同一規則):使用者端送來之單則訊息,其元素數(訊息文字中字串以外之 `{`、`[`、`,` 之個數,由 wsemi `j2o` 於解析前計)至多 `opt.maxNodes`(預設 5000000,正整數,未給或給了而無效者取預設,不取不限),恰等於者照收;超過者不解析、函數不執行,以固定訊息 `too many elements in message`(帶 `reject: true`,R26)回覆該次呼叫,連線不中斷,不影響其他呼叫,並回報一筆(`reason` 為 `'execFunction'`,不含內容).`_id` 只自 `input` 之前之部分取得(使用者端以 `{ token, _id, func, input }` 之次序組成;該部分本身為 3 個元素,故解析它之上限至少取 3,`maxNodes` 給 1 或 2 者仍回覆);取不到者同無法解析之訊息,不回覆而只回報.伺服器端自己之回覆不受此限.
+- 盤點:Grep `j2o\(` 於 Server 之程式碼區 2 處(請求給 `maxNodes`;取 `_id` 給 `Math.max(maxNodes, 3)`);Grep `refuseOverNodes` 2 處(定義、使用);Grep `MSG_OVER_NODES` 2 處(宣告、比對):其值為 wsemi `j2o` 之訊息全文,升 wsemi 時由 T-NOD-01 驗.
+- 判準:已套.
+- 測試:`api-nodes`(T-NOD-01～05).

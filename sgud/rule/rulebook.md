@@ -11,9 +11,9 @@
 | 檔 | 內容 | 條號或節 |
 |---|---|---|
 | `rulebook.md`(本檔) | 總說明、已知限制(R26～R37)、相依宣告、單檔指令、變更紀錄(含破壞性變更) | 〈已知限制〉、R41、〈單檔指令〉、〈四、變更紀錄〉 |
-| `rulebook_server.md` | 伺服器端:broker 之建立與事件名、`close()` 與啟動失敗之回收、中斷底層連線、訂閱數上限、協定版本、保留訊息與舊遺囑之持久化失敗、連線緩衝一次讀完、大小上限、一般 HTTP 請求之回應、監聽位址與埠 0、下層傳輸套件之最低版本、連線時之遺囑與 CONNACK 前之封包 | R01～R03、R18、R19、R23～R25、R28～R30、R33、R38、R39 |
-| `rulebook_access.md` | 伺服器端:原型鏈名稱、驗證、依 token 過濾函數、函數結果與錯誤之傳遞、通道授權、遠端輸入不使行程結束、選項檢查與固定詞彙之回覆、失敗只有一種表達、存取檢查恰為 `true` 且有時限、`getFuncs` 為保留名稱、函數於建立時取一次 | R04、R06、R10、R11、R14～R16、R26、R27、R35、R40 |
-| `rulebook_client.md` | 使用者端:函數映射之往返、斷線重連、斷線時之呼叫、`close()`、選項讀取與錯誤、錯誤物件與 `opt.url` 等字串檢核、函數名單逐名綁定、使用端回呼拋錯、建構之 Promise 之落定、沒有可用之 `opt.error` 之提示、呼叫恆經當前之連線、錯誤與網址之內容 | R05、R07、R12、R13、R17、R31、R32、R34、R36、R37、R42、R43 |
+| `rulebook_server.md` | 伺服器端:broker 之建立與事件名、`close()` 與啟動失敗之回收、中斷底層連線、訂閱數上限、協定版本、保留訊息與舊遺囑之持久化失敗、連線緩衝一次讀完、大小上限、一般 HTTP 請求之回應、監聽位址與埠 0、下層傳輸套件之最低版本、連線時之遺囑與 CONNACK 前之封包、待送資料沒有進度之連線、元素數上限 | R01～R03、R18、R19、R23～R25、R28～R30、R33、R38、R39、R44、R46 |
+| `rulebook_access.md` | 伺服器端:原型鏈名稱、驗證、依 token 過濾函數、函數結果與錯誤之傳遞、通道授權、遠端輸入不使行程結束、選項檢查與固定詞彙之回覆、失敗只有一種表達、存取檢查恰為 `true` 且有時限、`getFuncs` 為保留名稱、函數於建立時取一次、函數得知呼叫者 | R04、R06、R10、R11、R14～R16、R26、R27、R35、R40、R45 |
+| `rulebook_client.md` | 使用者端:函數映射之往返、斷線重連、斷線時之呼叫、`close()`、選項讀取與錯誤、錯誤物件與 `opt.url` 等字串檢核、函數名單逐名綁定、使用端回呼拋錯、建構之 Promise 之落定、沒有可用之 `opt.error` 之提示、呼叫恆經當前之連線、錯誤與網址之內容、未獲接受即中斷之通知 | R05、R07、R12、R13、R17、R31、R32、R34、R36、R37、R42、R43、R47 |
 | `rulebook_test.md` | 測試:埠一律取空埠、以事件同步而不以固定延時、`node:test` 之 `mock` 須明確還原 | R20～R22 |
 
 ## 一、broker 啟動與關閉(`src/WComorMqttServer.mjs`)
@@ -42,7 +42,7 @@
 
 ### 已知限制(R26～R37)
 
-1. **JSON 之元素數與深度沒有獨立上限**,只由位元組數上限間接限制;「請求大小須有上限」之要求僅部分滿足,待 wsemi 提供計數函數後四套件同改.
+1. **JSON 之深度沒有獨立上限**,只由位元組數與元素數(R46)之上限間接限制.元素數逾上限之訊息,於 `input` 之前取不到 `_id` 者(非本套件之使用者端)無從得知是哪一次呼叫,不回覆,只於伺服器端回報.
 2. **連線數不設上限**:單一來源之連線數由部署端(反向代理、防火牆)限制.
 3. **CONNECT 與其後之資料裝在同一則 WebSocket 訊息,且合計逾通過驗證前之上限者會被中斷**:`ws` 收完整則訊息才交出,無從於其間停讀.本套件之使用者端待 CONNACK 後才送,不受影響.
 4. 瀏覽器端 port 另受 `ws` 單則訊息 100 MiB 之限制(`aedes-server-factory` 不能傳入設定):`opt.maxMessageBytes` 設更大之值於該 port 無效,設較小之值者仍先收完一則 WebSocket 訊息再判定.
@@ -51,9 +51,9 @@
 7. 首次以外之重連而取得名單失敗者:`opt.error` 收到原因,而既有映射物件不更新(新增或減少之函數看不到);先前取得之函數經當前之連線送出,照常可呼叫(R42),能否執行由伺服器端於每次呼叫判定.
 8. `opt.funLog` 回傳自製之 thenable(非 Promise)而 reject 者,`getDiag` 只處理原生 Promise,不另包裝.
 9. 名單失敗與連線失敗之原因只經 `opt.error` 通知;未給 `opt.error` 又未開 `opt.debug` 者看不出原因(R37).
-10. 經 WebSocket 而握手被拒(如反向代理回 401)者,mqtt 不交出沒有 `code` 之錯誤,故 `opt.error` 0 次,每次嘗試只有 `opt.close` 與 `opt.reconn`(R43).
+10. 未獲接受即中斷者(R47)之通知為固定訊息,不分原因(握手被拒之狀態碼、對端關閉、驗證逾時皆同一則):mqtt 不交出沒有 `code` 之錯誤,本套件無從得知原因.
 11. 函數名稱之各段若為 `then`、`toJSON` 而不在最上層(如 `a.then`、`a.toJSON`)則照綁(R32):使用端不可把 `wo.a` 直接交給 `await`、由 Promise 回傳或交給 `JSON.stringify`.
-12. 對端遲不收取資料者於 `drainTimeout`(aedes 之預設,60 秒)後斷線;本套件沿用該預設,不設選項.
+12. 待送資料之進度以作業系統交付之位元組為準(R44):收取速度低於約每秒 32 KB 者,相鄰兩次進度可能相隔逾 `opt.stallTimeoutMs` 之預設(20 秒)而被中斷,須加大該值;刻意以極慢之速度持續收取者有進度,不中斷.對端送出不合規之 WebSocket 框後由 `ws` 等其關閉者,至多 30 秒(R33).
 
 ### R41 相依宣告與實際載入一致
 
@@ -72,6 +72,7 @@
 
 ## 四、變更紀錄
 
+- 2027-01-02(晚於 1.1.81):新增 R44(待送資料沒有進度之連線)、R45(函數得知呼叫者)、R46(元素數上限)、R47(未獲接受即中斷之通知);R12、R15、R16、R25(移除合併讀取)、R26～R28、R33、R37、R40、R43 與〈已知限制〉1、10、12 更新.破壞性變更見 README〈Upgrade notes: stalled connections, message elements, caller id (after 1.1.81)〉.新增 `src/util/genStallGuard.mjs`、`test/api-stall.test.mjs`、`api-nodes`、`api-caller`、`unit-stallguard` 與 `test/tools/stallClock.mjs`.
 - 2027-01-01(晚於 1.1.80;aedes `^2.2.1`、mqtt `^5.18.1`、ws `^7.5.16`):新增 R38(下層最低版本)、R39(連線時之遺囑與 CONNACK 前之封包)、R40(函數於建立時取一次)、R41(相依宣告)、R42(呼叫恆經當前之連線)、R43(錯誤與網址之內容);R04、R07、R12、R14、R16、R19、R23～R25、R28、R31、R32 與〈已知限制〉7 更新.行為改變見 README〈Upgrade notes: aedes 2.2, calls after a reconnect, names and addresses (after 1.1.80)〉:重連後於 `opt.open` 內即可呼叫、重連而取得名單失敗者先前之函數照常可呼叫、名稱 `toJSON` 不綁定、`opt.url` 不收格式字元、函數於建立時取一次、協定版本不受支援者回 CONNACK 1.新增 `test/api-connect.test.mjs`、`api-floor`、`api-funcs`、`api-json`、`api-rebind`、`api-client-error`、`unit-deps` 與 `test/tools/upgradeAbortChild.mjs`、`leak.mjs`.
 - 2026-12-26(晚於 1.1.78):新增 R36(連線永久終止而名單尚未取得者,建構之 Promise 由不落定改為 reject;原 R17(7)所定逾長 `token` 之不落定隨之取代)與 R37(沒有可用之 `opt.error` 而名單失敗之提示);R06、R07、R17、R34 更新.破壞性變更見 README〈Upgrade notes: a refused connection rejects (after 1.1.78)〉.新增 `test/api-nofuncs.test.mjs`,`kit.mjs` 之 `startFakeBroker` 新增 `drop`.
 - 2026-12-26(晚於 1.1.77,第七輪):新增 R35(保留名稱);新增 `src/util/`(`packField`、`packReply`、`genClose`,同族四套件同一份);R03、R13(關閉之重入)、R05、R10～R12、R16、R17、R26、R28、R29、R31(空白與控制字元、不完整之回覆)、R32(包裝物件、不留空上層)、R34(經 `notify`)改寫或更新盤點.破壞性變更(已併入 README 同一節):輸入無法傳輸者 reject;`opt.funcs` 讀不到者拒絕啟動;`opt.url` 含空白或控制字元者拒絕;不完整之回覆使該次呼叫 reject;`getFuncs` 不列入名單.新增 `test/api-transfer.test.mjs`、`test/api-close-reentry.test.mjs`、`test/unit-util.test.mjs`.

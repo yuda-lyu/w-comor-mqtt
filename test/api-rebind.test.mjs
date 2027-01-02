@@ -1,4 +1,5 @@
 import assert from 'assert/strict'
+import { MqttClient } from 'mqtt'
 import WComorMqttClient from '../src/WComorMqttClient.mjs'
 import { createEventLog, withTimeout, waitUntil } from './tools/helper.mjs'
 import { startServerLogged, withHooks, withMockTimers, watchUnhandled, flush } from './tools/kit.mjs'
@@ -185,6 +186,46 @@ for (let ws of [false, true]) {
                 assert.deepEqual(ran, ['after'])
             })
         })
+
+        for (let [name, act, code] of [
+            ['close()', (pm) => pm.close(), 'W_COMOR_CLOSED'],
+            ['離線', (pm, client) => client.emit('offline'), 'W_COMOR_DISCONNECTED'],
+        ]) {
+            it(`T-REB-06 於opt.open內呼叫, 通道訂閱成功之通知送達後隨即${name}: 以${code}失敗而不送出`, async function() {
+                let orig = { subscribe: MqttClient.prototype.subscribe, publish: MqttClient.prototype.publish }
+                let pubs = []
+                let after = null
+                MqttClient.prototype.subscribe = function(topic, opt, cb) {
+                    return orig.subscribe.call(this, topic, opt, (...args) => {
+                        cb(...args)
+                        if (after !== null) {
+                            after(this)
+                        }
+                    })
+                }
+                MqttClient.prototype.publish = function(topic, payload, ...args) {
+                    pubs.push(JSON.parse(payload).func)
+                    return orig.publish.call(this, topic, payload, ...args)
+                }
+                try {
+                    await withPair({}, async function({ pm, wo, ran, reconnect }) {
+                        let st = null
+                        await reconnect(function() {
+                            pubs = []
+                            st = wo.mark('in-open').then((v) => v, (err) => err)
+                            after = (client) => act(pm, client)
+                        })
+                        assert.equal((await withTimeout(st, 10000, 'call in open')).code, code)
+                        await pm.close()
+                        await flush(10)
+                        assert.deepEqual([pubs.filter((v) => v === 'mark'), ran], [[], []])
+                    })
+                }
+                finally {
+                    Object.assign(MqttClient.prototype, orig)
+                }
+            })
+        }
 
     })
 }

@@ -42,3 +42,9 @@
 | 2027-01-01 | 自有套件 | (處置,承接 #33) | 採:WebSocket 握手被拒時由本套件補一則固定訊息交給 `opt.error`,另立一項 | 主控 2027-01-01 |
 | 2027-01-01 | 自有套件 | (處置,承接 #34) | 另立一項,先量測再定值 | 主控 2027-01-01 |
 | 2027-01-01 | 全域技能 | (處置,承接 #35) | 採,已寫入 role-coder-for-validate(`references/對拍工具.md`) | 主控 2027-01-01 |
+| 2027-01-02 | 自有套件 | (處置,承接 #33) | 已做:未獲接受即中斷之連線於每一段連不上之期間通知 `opt.error` 一次(R47);範圍含握手被拒、對端接受後隨即關閉與驗證逾時 | `test/api-client-error.test.mjs` T-ERR-03～07 |
+| 2027-01-02 | 自有套件 | (處置,承接 #34) | 已做:改依有無進度判定,新增 `opt.stallTimeoutMs`(預設 20000)並關閉 `drainTimeout`(R44) | `test/api-stall.test.mjs`、`test/unit-stallguard.test.mjs` |
+| 2027-01-02 | 自有套件 | wsemi | #36 建議收入 `genStallGuard`(判定一條 `net.Socket` 之待送資料有無進度,逾時限者呼叫回呼):現於 w-comor-mqtt 與 w-pubsub 各放一份相同之檔,修改須兩者同改.只適用 Node.js 伺服器端 | `src/util/genStallGuard.mjs`、`test/unit-stallguard.test.mjs` |
+| 2027-01-02 | 自有套件 | wsemi | #37 建議 `j2o` 於元素數超過上限時以可判別之狀態或代碼交回:現只有訊息文字,使用端須比對整句固定訊息才能分辨「超過上限」與「無法解析」,該句一改即靜默失效 | `src/WComorMqttServer.mjs` 之 `MSG_OVER_NODES` |
+| 2027-01-02 | 自有套件 | (處置,承接 #36) | 已登錄為共用函數之候選:現只有兩個套件使用且兩檔相同,出現第三個使用者時再提新增;在此之前修改須兩者同改 | 主控逐列核實 |
+| 2027-01-02 | 自有套件 | (處置,承接 #37) | 採納,排入 wsemi 後續版本:`j2o` 於 `opt.returnWithStateAndMsg` 之結果另附可判別之代碼 | 主控逐列核實 |

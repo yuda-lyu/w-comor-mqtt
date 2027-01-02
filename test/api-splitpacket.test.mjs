@@ -55,6 +55,26 @@ describe('api-splitpacket: 封包分段同時到達', function() {
                 s.end()
             })
         }
+
+        //TCP於同一次寫入送出者會併為一塊, 故逐塊分次寫入: 每塊皆等前一塊已由伺服器取得才送出
+        for (let n of [3, 8]) {
+            it(`${ws ? 'WebSocket' : 'TCP'}, CONNECT分${n}塊先後到達: 回CONNACK 0, 其後之封包照常`, async function() {
+                let s = await openRaw({ ...ports, ws })
+                let pmConn = s.waitFor(p => p.type === 'connack', 5000)
+                let bConn = encConnect({ clientId: `blocks-${ws}-${n}`, username: 'ok' })
+                let parts = split(bConn, Math.ceil(bConn.length / n))
+                assert.strictEqual(parts.length, n)
+                for (let part of parts) {
+                    s.sendParts([part])
+                    await new Promise((resolve) => setTimeout(resolve, 10)) //只為使各塊分開到達, 斷言與此時間無關
+                }
+                assert.strictEqual((await pmConn).returnCode, 0)
+                let pmSub = s.waitFor(p => p.type === 'suback' && p.id === 1, 5000)
+                s.send(encSubscribe(1, [[`topic|blocks-${n}`, 1]]))
+                assert.deepStrictEqual((await pmSub).granted, [1])
+                s.end()
+            })
+        }
     }
 
 })

@@ -29,7 +29,7 @@
 <nav >
     
     
-    <h2><a href="index.html">Home</a></h2><h3>Global</h3><ul><li><a href="global.html#WComorMqttClient">WComorMqttClient</a></li><li><a href="global.html#WComorMqttServer">WComorMqttServer</a></li></ul>
+    <h2><a href="index.html">Home</a></h2><h3>Global</h3><ul><li><a href="global.html#WComorMqttClient">WComorMqttClient</a></li><li><a href="global.html#WComorMqttServer">WComorMqttServer</a></li><li><a href="global.html#genStallGuard">genStallGuard</a></li></ul>
     
 </nav>
 
@@ -211,7 +211,7 @@ let MQTT_FIELD_BYTES_MAX = 65535
  * 'W_COMOR_INVALID_INPUT': 不送出。輸入無法傳輸，訊息為'can not serialize input': 無法序列化(如BigInt、循環參照)，或序列化後消失(函數、Symbol、toJSON回傳undefined者；undefined與未給者以null送出，不在此列)；或送出時拋錯；
  * 'W_COMOR_DISCONNECTED': 使用者端斷線期間之呼叫(不排隊，立即失敗)，或已送出而等待回覆時連線中斷，訊息不含原生錯誤之訊息；連線被拒絕而不再重連(伺服器端不接受該連線，如驗證不通過，或opt.token逾MQTT之上限)且尚未取得函數名稱清單者，建構所回傳之Promise亦以此code失敗(訊息為固定詞彙，不含網址與token；opt.error照常通知)，須另行建立才能再連線；
  * 'W_COMOR_CLOSED': 已close，含於輸入序列化時由其toJSON或存取器呼叫close者；
- * 'W_COMOR_REMOTE_ERROR': 伺服器端回覆失敗，含伺服器端函數reject或拋錯、token驗證不通過('can not authenticate token')、找不到函數或該token不可用('can not find function')、取得該token可用之函數失敗('can not filter functions')、結果無法傳輸('can not serialize output')、回覆既無output亦無reject('invalid reply')，錯誤訊息為伺服器端回傳之err之文字，無文字時為'unknown error'；伺服器端函數之錯誤名稱與code有給者分別為remoteName與remoteCode。
+ * 'W_COMOR_REMOTE_ERROR': 伺服器端回覆失敗，含伺服器端函數reject或拋錯、token驗證不通過('can not authenticate token')、找不到函數或該token不可用('can not find function')、取得該token可用之函數失敗('can not filter functions')、伺服器端無法識別執行者('can not identify user')、訊息之元素數逾伺服器端之上限('too many elements in message')、結果無法傳輸('can not serialize output')、回覆既無output亦無reject('invalid reply')，錯誤訊息為伺服器端回傳之err之文字，無文字時為'unknown error'；伺服器端函數之錯誤名稱與code有給者分別為remoteName與remoteCode。
  * 伺服器端函數自己resolve含err之資料者仍為resolve。
  *
  * 每次連線後以函數名稱getFuncs向伺服器端取得函數名稱清單，回覆之output須為{ sys: 'sys', funcs: 陣列 }(自寫伺服器端者亦須如此)，其他形狀視為取得失敗，陣列內非字串或空字串之元素略過。名稱以路徑解讀(同lodash之toPath)，各層皆為一般物件('a.0'之a亦同，不是陣列)，'a.b'與'a["b"]'等同指一處者只提供其一；上層名稱(如user)與其下層(如user.group)皆可用，綁定結果與清單之次序無關；下列名稱略過而不提供，其餘函數照常可用，皆不通知opt.error: 與函數本身之屬性同名者(如有user時之user.name、user.length)，任一段為constructor、prototype或__proto__者(整個略過，不留下空的上層)，以及路徑只有then或toJSON一段者(操作物件由Promise交出，含名為then之函數者會被當成Promise；含名為toJSON之函數者，以JSON.stringify處理該物件即送出一次呼叫；'then.x'、'a.then'與'a.toJSON'照常)。取得清單失敗(驗證不通過、取得可用函數失敗、回覆非清單)時，opt.error每條連線恰收到一次code為'W_COMOR_REMOTE_ERROR'之錯誤，連線不中斷、不自行重試，回傳之Promise不落定；其後斷線者照常重連並重新取得。失敗之原因只經opt.error通知，沒有可用之opt.error(未給或非函數)者，opt.debug為true時輸出一次固定訊息之警告(每個行程一次，不含原因)，未給opt.error又未開opt.debug者看不出原因；尚未取得過清單時之連線失敗(含連線被拒絕)亦依此警告，已取得後之重連失敗只通知opt.error。離線後每5秒重連一次。先前取得之函數恆經當前之連線送出：於opt.open內(含重連後)即可呼叫，通道訂閱完成前之呼叫先留置，完成後依序送出；重連後取得清單失敗者，先前取得之函數仍可呼叫，能否執行由伺服器端判定。
@@ -223,7 +223,7 @@ let MQTT_FIELD_BYTES_MAX = 65535
  * @param {String} [opt.token='*'] 輸入使用者認證用token，連線與每則請求皆只送出此值，不受opt.url內之使用者名稱與密碼影響，未給(undefined、null)取預設'*'；給了須為非空且可經encodeURIComponent編碼之字串(含孤立代理碼元者不可)，否則(含讀取拋錯)回傳之Promise以Error('invalid opt.token: must be a non-empty well-formed string')reject(訊息不含傳入之值)，opt給了而非一般物件則以Error('invalid opt: must be a readable object')reject。UTF-8編碼逾65535位元組者超過MQTT之欄位上限而無法連線: opt.error回報一次、不重連、回傳之Promise以code為'W_COMOR_DISCONNECTED'之Error reject。預設'*'
  * @param {Function} [opt.open] 輸入監聽open函數；拋錯之處置見上，opt.close、opt.error、opt.reconn亦同
  * @param {Function} [opt.close] 輸入監聽close函數；同一次斷線若另觸發opt.error，兩回呼之先後不保證
- * @param {Function} [opt.error] 輸入監聽error函數，同一次斷線若另觸發opt.close，兩回呼之先後不保證；傳入err: 連線層之錯誤為下層之原值(如連線時驗證不通過為mqtt之錯誤，code為數字5，其後不再重連，尚未取得函數名稱清單者回傳之Promise另以'W_COMOR_DISCONNECTED'失敗；訂閱失敗為字串)，取得函數名稱清單失敗為code為'W_COMOR_REMOTE_ERROR'之Error(見上)
+ * @param {Function} [opt.error] 輸入監聽error函數，同一次斷線若另觸發opt.close，兩回呼之先後不保證；傳入err: 連線層之錯誤為下層之原值(如連線時驗證不通過為mqtt之錯誤，code為數字5，其後不再重連，尚未取得函數名稱清單者回傳之Promise另以'W_COMOR_DISCONNECTED'失敗；訂閱失敗為字串)；未獲接受即中斷之連線(WebSocket握手被反向代理拒絕、對端接受連線後隨即關閉、伺服器端未回應即中斷等)下層不交出錯誤，於每一段連不上之期間以code為'W_COMOR_DISCONNECTED'、訊息為'connection is closed before it is accepted, will reconnect'之Error通知一次，其後照常重連；取得函數名稱清單失敗為code為'W_COMOR_REMOTE_ERROR'之Error(見上)
  * @param {Function} [opt.reconn] 輸入監聽reconn函數
  * @param {Boolean} [opt.debug=false] 輸入是否輸出警告: opt出現非預期輸入(含未宣告之鍵；debug、funLog兩鍵本身無效者除外，取預設而不警告)，與沒有可用之opt.error而取得函數名稱清單失敗(含尚未取得時之連線失敗)，每個行程對同一選項各一次，須恰為true才生效，預設false
  * @param {Function} [opt.funLog] 輸入opt.debug所述警告之輸出函數，格式為(msg, { fn, reason, key })=>{}，opt.debug為true時才輸出，未給則用console.warn
@@ -311,6 +311,7 @@ function WComorMqttClient(opt) {
     let closed = false //是否已呼叫close
     let timers = new Set() //斷線重連之計時器
     let clients = new Set() //尚未結束之mqtt連線
+    let unaccepted = false //本段連不上之期間是否已通知過「未獲接受即中斷」, 連上後重新起算
     let pendings = new Map() //已發出而等待回覆之呼叫, key為呼叫_id, value為{ idc, reject }
     let execNow = null //當前連線之execFunction, 建立連線物件後才有
 
@@ -456,6 +457,10 @@ function WComorMqttClient(opt) {
         let offlined = false
 
 
+        //answered, 此連線是否已連上或已收到mqtt之錯誤: 皆無而離線者為未獲接受即中斷(WebSocket握手被拒、對端接受TCP連線後即關閉等), mqtt只發出close而沒有error
+        let answered = false
+
+
         //topicUQid, 代表使用者唯一身份
         let topicUQid = 'topic|' + genID()
 
@@ -543,6 +548,9 @@ function WComorMqttClient(opt) {
         //connect
         client.on('connect', function () {
             // console.log('connect')
+
+            answered = true
+            unaccepted = false
 
             //check, 已呼叫close則結束此連線
             if (closed) {
@@ -678,6 +686,11 @@ function WComorMqttClient(opt) {
 
             //send
             function send() {
+
+                //check, 留置期間已失敗者(斷線, 或已呼叫close)不送出
+                if (!pendings.has(_id)) {
+                    return
+                }
 
                 //check, 通道沒有訂閱成功者, 伺服器端不收此連線之請求
                 if (canSend === false) {
@@ -831,6 +844,12 @@ function WComorMqttClient(opt) {
             //強制停止, 同時清除mqtt自身之重連計時器
             client.end()
 
+            //未獲接受即中斷者沒有其他通知, 於每一段連不上之期間通知一次; 已有error通知者不重複
+            if (!answered &amp;&amp; !unaccepted) {
+                unaccepted = true
+                notifyError(genErr('W_COMOR_DISCONNECTED', 'connection is closed before it is accepted, will reconnect'))
+            }
+
             notify(fClose)
 
             //reconn, 已呼叫close者(含於fClose內)不起計時器
@@ -842,6 +861,7 @@ function WComorMqttClient(opt) {
         //error
         client.on('error', function (err) {
             //console.log('error')
+            answered = true
             notifyError(err)
         })
 
@@ -952,7 +972,7 @@ export default WComorMqttClient
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Fri Jan 01 2027 05:12:19 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sat Jan 02 2027 13:27:49 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>

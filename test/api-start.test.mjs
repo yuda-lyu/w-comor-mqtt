@@ -152,8 +152,11 @@ describe('api-start: 未設驗證之提示', function() {
             authenticate: () => true,
             filterFuncs: (token, funcs) => funcs,
             checkTimeoutMs: 5000,
+            getUserIdByToken: () => 'u',
             maxMessageBytes: 1000000,
+            maxNodes: 1000000,
             maxSubscriptions: 5,
+            stallTimeoutMs: 5000,
             onClientChange: function() {},
             funcs: {},
         })
